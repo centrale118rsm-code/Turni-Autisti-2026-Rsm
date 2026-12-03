@@ -1,86 +1,129 @@
-// HO CAMBIATO LA VERSIONE A V2 PER FORZARE L'AGGIORNAMENTO
-const CACHE_NAME = 'turni-autisti-cache-v4';
+// Service worker dell'app autisti UFFICIALE: notifiche sul telefono e MODALITÀ OFFLINE.
+// Senza rete l'app si apre lo stesso con l'ultimo calendario scaricato (sola lettura):
+// pagina, librerie, caratteri ed Excel restano in una copia sul dispositivo.
+// Con la rete si scarica sempre la versione nuova (pagina ed Excel: prima Internet, poi la copia).
+// v7: modalità offline. Il nome della cache è solo di questa app: le app dello stesso sito
+// (ufficiale autisti, infermieri) hanno le loro cache e non si toccano.
+const CACHE_PREFIX = 'ufficiale-autisti-';
+const CACHE_NAME = CACHE_PREFIX + 'v1';
+const OLD_CACHES = ['turni-autisti-cache-v1', 'turni-autisti-cache-v2', 'turni-autisti-cache-v3', 'turni-autisti-cache-v4', 'turni-autisti-cache-v5', 'turni-autisti-cache-v6'];   // cache della vecchia app ufficiale (file unico)
 
 const urlsToCache = [
   './',
   './index.html',
-  './manifest.json',
+  './css/app.css',
+  './css/guida.css',
+  './js/01-avvio.js',
+  './js/02-autisti.js',
+  './js/03-admin.js',
+  './js/04-preferenze-menu.js',
+  './js/05-regole-opzioni.js',
+  './js/06-ferie-desiderate.js',
+  './js/07-squadra-notifiche-excel.js',
+  './js/08-funzioni-autisti.js',
+  './js/09-note-mia-pagina-stampa.js',
+  './js/10-coordinatore.js',
+  './js/11-modifica-calendario.js',
+  './js/12-reperibilita.js',
+  './js/13-leggera-e-avvio-finale.js',
+  './js/14-equita-nuova.js',
+  './js/15-ritocchi.js',
+  './js/16-chat.js',
+  './js/17-vista-excel.js',
+  './js/18-mi-offro.js',
+  './css/chat.css',
+  './css/mi-offro.css',
+  './js/19-gioco.js',
+  './js/20-vista-ancora.js',
+  './css/gioco.css',
+  './css/modifica.css',
+  './js/guida.js',
+  './manifest.json?v=9',
   './logo.png',
-  './icon-autisti3-192.png',
   './icon-autisti3-512.png',
-  './apple-touch-icon-autisti3.png',
+  './icon-autisti3-192.png',
   './icon-autisti-maskable-192.png',
-  './icon-autisti-maskable-512.png',
-  'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js',
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap',
-  'https://fonts.googleapis.com/icon?family=Material+Icons+Round'
+  './icon-autisti-maskable-512.png'
 ];
+// librerie e caratteri presi da Internet che servono anche senza rete
+const CDN_HOSTS = ['www.gstatic.com', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
-// Installazione del Service Worker
 self.addEventListener('install', (event) => {
-  // Forza il nuovo service worker a prendere il controllo immediatamente
   self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => {
-        console.log('Cache aperta');
-        return cache.addAll(urlsToCache);
-      })
-  );
+  // una risorsa che non si scarica non blocca l'installazione
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => Promise.all(urlsToCache.map((u) => cache.add(u).catch(() => {})))));
 });
 
-// Attivazione e pulizia vecchie cache
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
-            console.log('Cancellazione vecchia cache:', cacheName);
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    })
-  );
-  // Dice al service worker di controllare le pagine attive immediatamente
+  event.waitUntil(caches.keys().then((names) => Promise.all(names
+    .filter((n) => n !== CACHE_NAME && (n.startsWith(CACHE_PREFIX) || OLD_CACHES.includes(n)))
+    .map((n) => caches.delete(n)))));
   return self.clients.claim();
 });
 
-// STRATEGIA DI RECUPERO DATI
-self.addEventListener('fetch', (event) => {
-  
-  // STRATEGIA: NETWORK FIRST (Internet prima, Cache se offline)
-  // La usiamo per il file Excel E per la pagina principale (index.html)
-  // Così se fai modifiche al codice, l'utente le vede subito.
-  if (event.request.url.includes('.xlsx') || event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-            // Se scarichiamo con successo una nuova versione, aggiorniamo la cache
-            const responseClone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-                cache.put(event.request, responseClone);
-            });
-            return response;
-        })
-        .catch(() => {
-          // Se sei offline o GitHub non va, usa la cache
-          return caches.match(event.request);
-        })
-    );
-    return;
-  }
+// chiave senza "?v=123": l'app aggiunge un numero diverso a ogni apertura per evitare copie vecchie
+function bareKey(url) { const u = new URL(url); u.search = ''; u.hash = ''; return u.href; }
+function storable(res) { return res && (res.ok || res.type === 'opaque'); }
 
-  // STRATEGIA: CACHE FIRST (Cache prima, Internet se manca)
-  // Per immagini, librerie, font (cose che non cambiano mai)
-  event.respondWith(
-    caches.match(event.request)
-      .then((response) => {
-        if (response) {
-          return response;
-        }
-        return fetch(event.request);
-      })
-  );
+// Prima Internet; senza rete (o se il sito non risponde) la copia sul dispositivo
+function networkFirst(event, key) {
+  return fetch(event.request).then((res) => {
+    if (res.ok) { const copy = res.clone(); event.waitUntil(caches.open(CACHE_NAME).then((c) => c.put(key, copy)).catch(() => {})); }
+    return res;
+  }).catch(() => caches.open(CACHE_NAME)
+    .then((c) => c.match(key).then((r) => r || (event.request.mode === 'navigate' ? c.match(new URL('./index.html', self.registration.scope).href) : null)))
+    .then((r) => r || Response.error()));
+}
+// Prima la copia (icone, librerie con il numero di versione, caratteri); se manca si scarica e si conserva
+function cacheFirst(event) {
+  return caches.open(CACHE_NAME).then((c) => c.match(event.request).then((hit) => hit || fetch(event.request).then((res) => {
+    if (storable(res)) { const copy = res.clone(); event.waitUntil(c.put(event.request, copy).catch(() => {})); }
+    return res;
+  })));
+}
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET' || req.headers.has('range')) return;   // salvataggi, audio/video a pezzi: niente copia
+  const url = new URL(req.url);
+  const sameSite = url.origin === self.location.origin;
+  // Firebase (turni, accessi), GitHub e il resto vanno sempre in rete: i turni offline li tiene Firestore
+  if (!sameSite && !CDN_HOSTS.includes(url.hostname)) return;
+  if (url.hostname === 'www.gstatic.com' && !url.pathname.startsWith('/firebasejs/')) return;
+  if (req.mode === 'navigate' || /\.(xlsx|xlsm|html?)$/i.test(url.pathname)) { event.respondWith(networkFirst(event, bareKey(req.url))); return; }
+  if (sameSite && !/(\.(png|jpe?g|gif|svg|webp|ico|mp3)|\/manifest\.json)$/i.test(url.pathname)) { event.respondWith(networkFirst(event, bareKey(req.url))); return; }
+  event.respondWith(cacheFirst(event));
+});
+
+// ═══ NOTIFICHE SUL TELEFONO (Web Push) ═══
+// Le manda il motore su GitHub (.github/motore): arrivano anche ad app chiusa.
+self.addEventListener('push', (event) => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch (e) { d = { body: event.data ? event.data.text() : '' }; }
+  const title = d.title || 'Turni 118';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: d.body || '',
+    icon: 'icon-autisti3-192.png',
+    badge: 'icon-autisti3-192.png',
+    tag: d.tag || undefined,
+    renotify: !!d.tag,
+    data: { url: d.url || './' }
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    // una notifica di nota apre la sua chat: all'app già aperta lo dice con un messaggio, altrimenti ?nota=ID
+    let nota = null, mi = null; try { nota = new URL(url).searchParams.get('nota'); mi = new URL(url).searchParams.get('mi'); } catch (e) {}
+    for (const c of list) {
+      if (c.url.startsWith(self.registration.scope) && 'focus' in c) {
+        if (nota) c.postMessage({ type: 'open-nota', id: nota });
+        if (mi) c.postMessage({ type: 'open-mi' });
+        return c.focus();
+      }
+    }
+    return self.clients.openWindow(url);
+  }));
 });
