@@ -519,7 +519,7 @@
     // app in un browser invisibile con ?server=1, prende serverExport() e:
     //  • scrive i calendari personali cal/<nome>.ics (link da aggiungere al telefono);
     //  • manda le notifiche Web Push a chi le ha attivate (documento "push").
-    const VAPID_PUBLIC = 'BC2o0b0SAeUU78gFoD8lwVd6xrpIijlIjAv9YnZVpsAZJ0r2s5B_510Im0otM8IuhuntaVZK-vpGrIKRAV97Cso';
+    const VAPID_PUBLIC = 'BPvOo7NWWmc9D3HthtIDDR4E03F_lOuGuoa_eHpgrvuYHr9lAs0AGbDPd7-PKdJglzBiRG4rwVlq68KFcCamcM0';
     function calSlug(orig) { return String(orig || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
     function appBaseUrl() { return location.origin + location.pathname.replace(/[^/]*$/, ''); }
     function calUrl(orig) { return appBaseUrl() + 'cal/' + calSlug(orig) + '.ics'; }

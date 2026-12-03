@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 355
     env:
       APP_URL: https://centrale118rsm-code.github.io/Turni-Autisti-2026-Rsm/
-      VAPID_PUBLIC: BC2o0b0SAeUU78gFoD8lwVd6xrpIijlIjAv9YnZVpsAZJ0r2s5B_510Im0otM8IuhuntaVZK-vpGrIKRAV97Cso
+      VAPID_PUBLIC: BPvOo7NWWmc9D3HthtIDDR4E03F_lOuGuoa_eHpgrvuYHr9lAs0AGbDPd7-PKdJglzBiRG4rwVlq68KFcCamcM0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
