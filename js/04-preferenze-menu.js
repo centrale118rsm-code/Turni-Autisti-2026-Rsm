@@ -58,7 +58,7 @@
         document.body.classList.toggle('pref-no-times', !prefs.showTimes);
         document.body.classList.toggle('pref-no-times-d', prefs.showTimesD === false);
         document.body.classList.toggle('pref-no-repbar', !prefs.showRepBars);
-        document.body.classList.toggle('lite', typeof liteOn === 'function' ? liteOn() : !!(prefs.lite || liteDevice()));
+        document.body.classList.toggle('lite', typeof liteStyleOn === 'function' ? liteStyleOn() : !!(prefs.lite || liteDevice()));
         if(prefs.textSize === 'xbig') prefs.textSize = 'big';   // la vecchia "Molto grande" ora è Grande
         document.body.classList.toggle('pref-text-big', prefs.textSize === 'big');
         document.body.classList.toggle('pref-text-xbig', prefs.textSize === 'xbig');
@@ -93,6 +93,7 @@
         else if(k === 'ticker') asBuildTicker();
         else if(k === 'look') applyBodyPrefClasses();
         else if(k === 'calView') calViewApply(true);
+        else if(k === 'bigText') minFsAll();
         else if(['myColFirst','highlightMe','showTimes','showTimesD','showRepBars','lite','textSize'].includes(k)) {
             applyBodyPrefClasses();
             if(k === 'lite') liteFrom = null;
@@ -100,6 +101,30 @@
         }
     }
     prefs = loadPrefs(); applyTheme(); applyBodyPrefClasses();
+    // ═══ SCRITTE MINIME (revisione 2/12) ═══════════════════════════════════
+    // Nelle finestre nessuna scritta sotto i 12 px (14 px con "Scritte più grandi" in Opzioni › Aspetto).
+    // Il calendario resta fuori: lì decide "Grandezza del testo".
+    const MINFS_ROOTS = '.modal-content, #me-body, #mn-head, #mn-body, #bnav, #guide-view, #ch-body, #acct-gate, #notif-center, .nc-panel';
+    function minFsFix(root) {
+        const min = prefs && prefs.bigText && root.id !== 'bnav' ? 14 : 12;   // la barra in basso resta a 12: sei tasti devono starci
+        root.querySelectorAll('[data-mfs]').forEach(el => { el.style.fontSize = ''; delete el.dataset.mfs; });
+        root.querySelectorAll('*').forEach(el => {
+            if(el instanceof SVGElement || el.closest('svg, canvas, .th-av')) return;
+            let txt = false; for(const n of el.childNodes) if(n.nodeType === 3 && n.textContent.trim()) { txt = true; break; }
+            if(!txt) return;
+            const fs = parseFloat(getComputedStyle(el).fontSize);
+            if(fs && fs < min - 0.05) { el.style.fontSize = min + 'px'; el.dataset.mfs = '1'; }
+        });
+    }
+    function minFsAll() { document.querySelectorAll(MINFS_ROOTS).forEach(minFsFix); }
+    let minFsQ = new Set(), minFsT = null;
+    try {
+        new MutationObserver(list => {
+            for(const m of list) { const t = m.target.nodeType === 1 ? m.target : m.target.parentElement; const r = t && t.closest && t.closest(MINFS_ROOTS); if(r && !(m.type === 'attributes')) minFsQ.add(r); }
+            if(minFsQ.size && !minFsT) minFsT = setTimeout(() => { const q = [...minFsQ]; minFsQ.clear(); minFsT = null; q.forEach(r => { try { minFsFix(r); } catch(e) {} }); }, 80);
+        }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    } catch(e) {}
+    if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(minFsAll, 300)); else setTimeout(minFsAll, 300);
     if(window.matchMedia) { try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if(prefs.theme === 'auto') applyTheme(); }); } catch(e) {} }
 
     function vibrate() { if(prefs && prefs.haptics === false) return; if(navigator.vibrate) navigator.vibrate(10); }
@@ -154,14 +179,14 @@
                 hasYears ? { id:'years', icon:'history', label:'Anni passati', desc:'Gli anni archiviati, in sola lettura', color: MN_COLORS.cal, run: () => openYearPicker() } : null
             ] },
             { id:'team', icon:'groups', label:'Squadra', desc:'Infermieri, richieste, Area A.S., veicoli', color: MN_COLORS.link, children: [
-                { id:'inf', icon:'medical_services', label:'Turni infermieri', desc:'Apre la prova degli infermieri (con il tuo accesso)', color:'#0891b2', run: () => acctOpenOther(ACCT_OTHER_URL) },
+                { id:'inf', icon:'medical_services', label:'Turni infermieri', desc:'Apre l’app degli infermieri (con il tuo accesso)', color:'#0891b2', run: () => acctOpenOther(ACCT_OTHER_URL) },
                 { id:'req', icon:'assignment', label:'Richieste', desc:'Ferie, permessi, cambi turno, cessioni', color: MN_COLORS.link, run: () => window.openRichiestePanel && window.openRichiestePanel() },
                 { id:'reqwin', icon:'open_in_new', label:'Richieste a parte', desc:'In una finestra accanto ai turni (sul computer)', color: MN_COLORS.link, run: () => window.openRichiesteWindow && window.openRichiesteWindow() },
                 { id:'area', icon:'badge', label:'Area A.S.', desc:'Area riservata degli autisti', color: MN_COLORS.link, run: () => window.open('https://centrale118rsm-code.github.io/Area-riservata-A.S.-118/', '_blank') },
                 { id:'veicoli', icon:'local_shipping', label:'Veicoli 118', desc:'Appuntamenti e stato dei mezzi', color: MN_COLORS.link, run: () => window.open('https://centrale118rsm-code.github.io/Veicoli-118/', '_blank') }
             ] },
             { id:'svago', icon:'celebration', label:'Tempo libero', desc:'Derby con gli infermieri, uscite, ruota, gara', color: MN_COLORS.svago, children: [
-                { id:'derby', icon:'sports_esports', label:'Derby del 118', desc:'Autisti contro infermieri: chi risponde meglio al centralino?', color:'#dc2626', run: () => openGioco() },
+                { id:'derby', icon:'sports_esports', label:'Derby del 118', desc:'Work in progress: in arrivo', color:'#dc2626', run: () => { if(typeof isTester === 'function' && isTester()) openGioco(); else ccToast('Derby del 118: work in progress, arriva presto!'); } },
                 { id:'dinner', icon:'restaurant', label:'Organizza un’uscita', desc:'Chi è libero per colazione, pranzo, cena…', color: MN_COLORS.svago, run: () => openDinnerModal() },
                 { id:'wheel', icon:'casino', label:'La ruota della sfiga', desc:'Estrai a sorte chi tocca', color: MN_COLORS.svago, run: () => openWheelModal() },
                 { id:'race', icon:'sports_score', label:'Gara di ambulanze', desc:'Scommetti su chi arriva primo', color: MN_COLORS.svago, run: () => openRaceModal() }
@@ -172,6 +197,8 @@
                 { id:'share', icon:'share', label:'Condividi l’app con un collega', desc:'Mandala su WhatsApp a chi non ce l’ha', color:'#16a34a', stay:true, run: () => shareAppWhatsApp() },
                 ...(ACCT_ENABLED && famCanUse() ? [{ id:'fam', icon:'family_restroom', label:'Condividi con un familiare', desc:'Il tuo codice fisso da dare al parente: vedrà solo i tuoi turni', color:'#16a34a', run: () => famOpen() }] : []),
                 { id:'riserv', icon:'lock', label:'Area coordinatore', desc:'Con la password del coordinatore', color: MN_COLORS.coord, run: () => openAdminLoginModal() },
+                ...(userIdentity === TEST_OP ? [{ id:'tmode', icon:'science', label: testerMode() === 'dip' ? 'TESTER: stai simulando un dipendente' : 'TESTER: autorizzazioni illimitate', desc:'Tocca per cambiare modalit\u00e0', color: MN_COLORS.coord, run: () => testerChooseMode(true) }] : []),
+                ...(typeof isTester === 'function' && isTester() ? [{ id:'admpanel', icon:'admin_panel_settings', label:'Pannello admin', desc:'Pannello di controllo (solo TESTER)', color: MN_COLORS.coord, run: () => { closeMenu(); openAdminPanel(); } }] : []),
                 { id:'user', icon: ACCT_ENABLED ? 'logout' : 'switch_account', label: ACCT_ENABLED ? 'Esci' : 'Cambia utente', desc: userIdentity ? 'Ora sei ' + userIdentity : 'Scegli chi sei', color:'#94a3b8', run: () => requestChangeIdentity() }
             ] }
         ];
@@ -313,7 +340,7 @@
             const lastUpText = `${lastUp.toLocaleDateString('it-IT',{day:'2-digit',month:'short',year:'numeric'})} - ${lastUp.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}`;
             const optUpd = document.getElementById('options-last-update'); if(optUpd) optUpd.innerText = lastUpText;
         } catch(e) {}
-        const splashMinTime = new Promise(resolve => setTimeout(resolve, 900));
+        const splashMinTime = new Promise(resolve => setTimeout(resolve, 2800));   // 04/12 (Mat): il logo si disegna, passa l'ECG, poi si chiude
         // l'Excel si scarica in parallelo; intanto si chiede a Firebase se i turni vivono ormai solo lì
         // se l'ultima volta i turni erano già su Firebase, l'Excel (300 KB) non si scarica nemmeno
         let lastDs = null; try { lastDs = localStorage.getItem('data_source_' + DATA_NS); } catch(e) {}
@@ -560,19 +587,43 @@
                 else if(!v) removed.push({ label: lbl, value: 'era ' + show(o), k, from: o, to: '' });
                 else changed.push({ label: lbl, value: show(o) + ' \u2192 ' + show(v), k, from: o, to: v });
             });
+            // 04/12/2026 (Mat): un solo avviso "I tuoi turni sono cambiati" con TUTTI i giorni in ordine,
+            // e un avviso a parte quando ti viene aggiunta o tolta una reperibilità.
             const push = obj => notifHistory.unshift(Object.assign({ id: Date.now() + Math.random(), ts: Date.now(), read:false, archived:false, date: new Date().toLocaleString(), type:'turno', owner: prefOwner() }, obj));
-            const alerts = [];
-            if(added.length >= 3) {
-                const months = [...new Set(added.map(a => a.label.split(' ').slice(-1)[0]))].join(', ');
-                push({ kind:'nuovi', title:`Nuovi turni pubblicati`, detail:`${added.length} giorni assegnati (${months})`, items: added, text:`<b>Nuovi turni pubblicati</b> \u2014 ${added.length} giorni` });
-                alerts.push(`<b>🆕 Nuovi turni pubblicati</b><br><span style="font-size:0.85rem;color:var(--text-sec)">${added.length} giorni assegnati (${months})</span>`);
-            } else added.forEach(a => { push({ kind:'nuovo', title:'Nuovo turno', detail:`${a.label}: ${a.value}`, text:`<b>🆕 Nuovo turno</b> \u2014 ${a.label}` }); alerts.push(`<b>🆕 Nuovo turno</b> \u2014 ${a.label}<br><span style="font-size:0.85rem;color:var(--text-sec)">${a.value}</span>`); });
-            if(changed.length > 3) {
-                push({ kind:'modifiche', title:'Turni modificati', detail:`${changed.length} giorni cambiati`, items: changed, text:`<b>Turni modificati</b> \u2014 ${changed.length} giorni` });
-                alerts.push(`<b>🔄 ${changed.length} turni modificati</b>`);
-            } else changed.forEach(a => { push({ kind:'modificato', title:'Turno modificato', detail:`${a.label}: ${a.value}`, text:`<b>🔄 Turno modificato</b> \u2014 ${a.label}` }); alerts.push(`<b>🔄 Turno modificato</b> \u2014 ${a.label}<br><span style="font-size:0.85rem;color:var(--text-sec)">${a.value}</span>`); });
-            removed.forEach(a => { push({ kind:'rimosso', title:'Turno rimosso', detail:`${a.label}: ${a.value}`, text:`<b>🗑️ Turno rimosso</b> \u2014 ${a.label}` }); alerts.push(`<b>🗑️ Turno rimosso</b> \u2014 ${a.label}<br><span style="font-size:0.85rem;color:var(--text-sec)">${a.value}</span>`); });
-            if(alerts.length) { saveNotifications(); updateBadge(); showChangeAlert2({ added, changed, removed }, myDriver && myDriver.name); if(document.getElementById('notif-center-modal').classList.contains('open')) renderNotifList(); }
+            const kDate = k => { const [m, d] = k.split('-'); return new Date(SHIFT_YEAR, MONTH_MAP[m] || 0, parseInt(d) || 1); };
+            const WD = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'], dayLbl = k => WD[kDate(k).getDay()] + ' ' + formatNotifDateKey(k);
+            const byDate = (a, b) => kDate(a.k) - kDate(b.k);
+            const noRep = v => { const [code, sub] = (v || '').split('|'); const c = isRepStr(code) ? code.substring(0, code.indexOf('/')).trim() : code; return c + (sub ? '|' + sub : ''); };
+            const hasRep = v => isRepStr((v || '').split('|')[0]);
+            // i giorni dove cambia solo la reperibilità non sono "turni cambiati"
+            const sh = { added: [], changed: [], removed: [] }, repAdd = [], repDel = [];
+            added.concat(changed, removed).forEach(a => {
+                const f = noRep(a.from), t = noRep(a.to);
+                if(hasRep(a.to) && !hasRep(a.from)) repAdd.push({ label: dayLbl(a.k), value: 'aggiunta', k: a.k });
+                if(hasRep(a.from) && !hasRep(a.to)) repDel.push({ label: dayLbl(a.k), value: 'tolta', k: a.k });
+                if(f === t) return;
+                const x = { label: dayLbl(a.k), k: a.k, from: f, to: t };
+                if(!f) sh.added.push(Object.assign(x, { value: show(t) + ' (nuovo)' }));
+                else if(!t) sh.removed.push(Object.assign(x, { value: show(f) + ' → tolto' }));
+                else sh.changed.push(Object.assign(x, { value: show(f) + ' → ' + show(t) }));
+            });
+            const all = sh.added.concat(sh.changed, sh.removed).sort(byDate);
+            const alerts = all.length ? [1] : [];
+            if(all.length) {
+                const cnt = [sh.changed.length && `${sh.changed.length} ${sh.changed.length === 1 ? 'modificato' : 'modificati'}`, sh.added.length && `${sh.added.length} ${sh.added.length === 1 ? 'nuovo' : 'nuovi'}`, sh.removed.length && `${sh.removed.length} ${sh.removed.length === 1 ? 'tolto' : 'tolti'}`].filter(Boolean).join(', ');
+                if(sh.added.length >= 3 && !sh.changed.length && !sh.removed.length) {
+                    const months = [...new Set(sh.added.map(a => a.label.split(' ').slice(-1)[0]))].join(', ');
+                    push({ kind:'nuovi', title:'Nuovi turni pubblicati', detail:`${sh.added.length} giorni assegnati (${months})`, items: all, text:`<b>Nuovi turni pubblicati</b> — ${sh.added.length} giorni` });
+                } else push({ kind:'modifiche', title: all.length === 1 ? 'Un tuo turno è cambiato' : 'I tuoi turni sono cambiati', detail:`${all.length === 1 ? '1 giorno' : all.length + ' giorni'}: ${cnt}`, items: all, text:`<b>I tuoi turni sono cambiati</b> — ${cnt}` });
+            }
+            if(repAdd.length || repDel.length) {
+                const items = repAdd.concat(repDel).sort(byDate), one = items.length === 1;
+                const title = repAdd.length && repDel.length ? 'Le tue reperibilità sono cambiate' : repAdd.length ? (one ? 'Ti è stata aggiunta una reperibilità' : `Ti sono state aggiunte ${items.length} reperibilità`) : (one ? 'Ti è stata tolta una reperibilità' : `Ti sono state tolte ${items.length} reperibilità`);
+                push({ kind:'rep', title, detail: one ? items[0].label : items.length + ' giorni', items, text:`<b>${title}</b>` });
+                alerts.push(1);
+                if(!all.length) setTimeout(() => { try { showChangeAlert([`<b>📟 ${esc(title)}</b><br><span style="font-size:0.85rem;color:var(--text-sec)">${items.map(i => esc(i.label + ': ' + i.value)).join('<br>')}</span>`]); } catch(e) {} }, 300);
+            }
+            if(alerts.length) { saveNotifications(); updateBadge(); if(all.length) showChangeAlert2(sh, myDriver && myDriver.name); if(document.getElementById('notif-center-modal').classList.contains('open')) renderNotifList(); }
         }
         localStorage.setItem(snapKey, JSON.stringify(current));
         if(prefs.notifyRep !== false) checkReperibilitaReminder(myDriver);
@@ -609,7 +660,16 @@
         const me = prefOwner(); if(me === 'OSPITE') return;
         let ch = false; notifHistory.forEach(n => { if(!n.owner) { n.owner = me; ch = true; } }); if(ch) saveNotifications();
     }
-    function myNotifs() { const me = prefOwner(); return me === 'OSPITE' ? [] : notifHistory.filter(n => n.owner === me); }
+    // 04/12/2026 (Mat): chi non è coordinatore o TESTER vede solo gli avvisi che riguardano lui:
+    // turni cambiati, reperibilità aggiunte/tolte, esito delle sue richieste (ferie, permessi...).
+    function notifIsStaff() { return !!(typeof isCoordinator !== 'undefined' && isCoordinator) || (typeof isTester === 'function' && isTester()); }
+    function notifIsPersonal(n) {
+        const k = notifKind(n);
+        if(['nuovi', 'nuovo', 'modificato', 'modifiche', 'rimosso', 'domani', 'esito_ok', 'esito_no'].includes(k)) return true;
+        if(k === 'rep') return !/in donazione/i.test(n.title || '');
+        return k === 'richiesta' && /^ins_/.test(String(n.id));   // vecchio avviso "Richiesta inserita nei turni"
+    }
+    function myNotifs() { const me = prefOwner(); if(me === 'OSPITE') return []; const all = notifIsStaff(); return notifHistory.filter(n => n.owner === me && (all || notifIsPersonal(n))); }
     function saveNotifications() { localStorage.setItem('notifications_history_nurses', JSON.stringify(notifHistory)); }
     function updateBadge() { const c = myNotifs().filter(n => !n.read && !n.archived).length; const b = document.getElementById('notif-badge'); if(c > 0) b.classList.add('visible'); else b.classList.remove('visible'); const bb = document.getElementById('bnav-notif-badge'); if(bb) bb.classList.toggle('visible', c > 0); }
     function openNotifCenter() {
@@ -679,6 +739,8 @@
         nota:       { icon:'sticky_note_2',   color:'#7c3aed', title:'Nota' },
         richiesta:  { icon:'assignment',      color:'#7c3aed', title:'Nuova richiesta' },
         nota:       { icon:'sticky_note_2',   color:'#0d9488', title:'Nota per il coordinatore' },
+        esito_ok:   { icon:'verified',        color:'#16a34a', title:'Richiesta approvata' },
+        esito_no:   { icon:'block',           color:'#dc2626', title:'Richiesta rifiutata' },
         altro:      { icon:'notifications',   color:'#64748b', title:'Avviso' }
     };
     function notifKind(n) {
@@ -826,7 +888,7 @@
 
     // ── Popup dedicato alle nuove richieste dal portale Richieste ───────────
     let lastRichiestaAlertReqId = null;
-    function reqAlertTitle(info) { const t = document.querySelector('#richiesta-alert-modal .alert-title'); if(t) t.textContent = info ? 'CESSIONE REPERIBILIT\u00c0' : 'NUOVA RICHIESTA'; }
+    function reqAlertTitle(info) { const t = document.querySelector('#richiesta-alert-modal .alert-title'); if(t) t.textContent = info ? 'PASSATA IN AUTOMATICO' : 'NUOVA RICHIESTA'; }
     function showRichiestaAlert(name, label, swap, periodo, reqId, info) {
         lastRichiestaAlertReqId = reqId || null; lastAlertNote = '';
         reqAlertTitle(info);
@@ -835,7 +897,7 @@
                 <div style="font-weight:900; font-size:1rem; margin-bottom:4px;">${esc(name || '—')}</div>
                 <div style="font-size:0.88rem; color:var(--text-sec);">${esc(label + swap)}${periodo ? ' · ' + esc(periodo) : ''}</div>
              </div>
-             <div style="font-size:0.8rem; color:var(--text-sec); margin-top:12px;">${info ? 'Gi\u00e0 inserita in automatico nel calendario delle reperibilit\u00e0: \u00e8 solo un avviso, non serve fare nulla.' : 'Da approvare come coordinatore.'}</div>`;
+             <div style="font-size:0.8rem; color:var(--text-sec); margin-top:12px;">${info ? 'Gi\u00e0 inserita in automatico nei turni: \u00e8 la conferma, non serve fare nulla. Se non va bene la annulli in Area coordinatore \u203a Automatiche.' : 'Da approvare come coordinatore.'}</div>`;
         let m = document.getElementById('richiesta-alert-modal'); m.style.display = 'flex'; setTimeout(() => m.classList.add('open'), 100);
         if(navigator.vibrate) navigator.vibrate([40,60,40]); // vibrazione doppia: si distingue da un avviso normale
     }

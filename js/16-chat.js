@@ -26,7 +26,7 @@ function chatIsSelf(c) { return !!c && c.members.length === 1; }
 function chatIsGroup(c) { return !!c && (c.group || c.members.length > 2); }
 function chatTitle(c) {
     if(!c) return '';
-    if(chatIsSelf(c)) return 'Le mie note';
+    if(chatIsSelf(c)) return 'I miei appunti';
     if(c.name) return c.name;
     const others = c.members.filter(m => !chatIsMe(m));
     return others.map(chatName).join(', ') || 'Chat';
@@ -46,7 +46,6 @@ function chatMarkRead(cid) {
     chatBadges();
 }
 function chatUnread(cid) { const at = chatReadMap()[cid] || ''; return chatMsgs(cid).filter(m => !chatIsMe(m.a) && String(m.at) > at).length; }
-function chatNotesUnread() { try { return meConvs().reduce((a, c) => a + (c.unread || 0), 0); } catch(e) { return 0; } }
 function chatUnreadTotal() { return chatMyConvs().reduce((a, c) => a + chatUnread(c.id), 0); }
 
 // ── Firebase ─────────────────────────────────────────────────────────────
@@ -118,7 +117,7 @@ function closeChat() {
     m.classList.remove('open'); setTimeout(() => { if(!m.classList.contains('open')) m.style.display = 'none'; }, 250);
     chatView = 'list'; chatOpenId = null;
 }
-function chatBack() { if(chatView === 'conv' && chatMenu) { chatMenu = false; } else if(chatView === 'add') { chatView = 'conv'; } else { chatView = 'list'; chatOpenId = null; } chatSelMsg = null; chatRender(); }
+function chatBack() { if(chatView === 'notes') { closeChat(); return; } if(chatView === 'conv' && chatMenu) { chatMenu = false; } else if(chatView === 'add') { chatView = 'conv'; } else { chatView = 'list'; chatOpenId = null; } chatSelMsg = null; chatRender(); }
 function chatAfterChange() {
     chatBadges();
     if(!chatIsOpen()) return;
@@ -138,12 +137,12 @@ function chatRender() {
         b.innerHTML = chatHead('Chat e note', '', false) + `<div class="ch-empty"><span class="material-icons-round">person_search</span><b>Chi sei?</b>Scegli il tuo nome per scrivere ai colleghi.<button class="ch-btn" onclick="closeChat();setTimeout(requestChangeIdentityDirect,300)">Scegli</button></div>`;
         return;
     }
-    b.innerHTML = chatView === 'conv' ? chatConvHtml() : chatView === 'new' || chatView === 'add' ? chatPickHtml() : chatListHtml();
+    b.innerHTML = chatView === 'notes' ? chatNotesHtml() : chatView === 'conv' ? chatConvHtml() : chatView === 'new' || chatView === 'add' ? chatPickHtml() : chatListHtml();
     if(chatView === 'conv') { chatMarkRead(chatOpenId); }
     if(chatView === 'new' || chatView === 'add') { const s = document.getElementById('ch-search'); if(s && !('ontouchstart' in window)) s.focus(); }
 }
-function chatHead(title, sub, back, extra) {
-    return `<div class="ch-head">${back ? `<button class="ch-ib" onclick="chatBack()" aria-label="Indietro"><span class="material-icons-round">arrow_back</span></button>` : `<span class="ch-hic"><span class="material-icons-round">forum</span></span>`}
+function chatHead(title, sub, back, extra, icon) {
+    return `<div class="ch-head">${back ? `<button class="ch-ib" onclick="chatBack()" aria-label="Indietro"><span class="material-icons-round">arrow_back</span></button>` : `<span class="ch-hic ${icon === 'sticky_note_2' ? 'dn' : ''}"><span class="material-icons-round">${icon || 'forum'}</span></span>`}
         <div class="ch-ht"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>${extra || ''}
         <button class="ch-ib" onclick="closeChat()" aria-label="Chiudi"><span class="material-icons-round">close</span></button></div>`;
 }
@@ -168,20 +167,58 @@ function chatListHtml() {
     const row = (c, last, n) => `<div class="ch-row" onclick="chatOpen('${esc(c.id)}')">${chatAvatar(c)}
         <div class="ch-rc"><div class="ch-r1"><b>${esc(chatTitle(c))}</b><small class="${n ? 'new' : ''}">${esc(chatWhen(last ? last.at : c.at))}</small></div>
         <div class="ch-r2"><span>${last ? (chatIsMe(last.a) ? '<span class="material-icons-round ch-tick">done_all</span>' : chatIsGroup(c) ? esc(chatName(last.a).split(' ')[0]) + ': ' : '') + esc(last.t) : '<i>nessun messaggio</i>'}</span>${n ? `<em>${n}</em>` : ''}</div></div></div>`;
-    return chatHead('Chat e note', 'Scrivi a un collega o a un gruppo', false) + `<div class="ch-scroll">
-        <div class="ch-pins">
-            <div class="ch-row pin" onclick="chatOpen('${esc(selfId)}')"><span class="ch-av self"><span class="material-icons-round">edit_note</span></span>
-                <div class="ch-rc"><div class="ch-r1"><b>Le mie note</b></div><div class="ch-r2"><span>${selfLast ? esc(selfLast.t) : 'Appunti che vedi solo tu'}</span></div></div></div>
-            <div class="ch-row pin" onclick="chatOpenNotes()"><span class="ch-av cal"><span class="material-icons-round">event_note</span></span>
-                <div class="ch-rc"><div class="ch-r1"><b>Note dal calendario</b></div><div class="ch-r2"><span>Le note scritte toccando un giorno</span>${nn ? `<em>${nn}</em>` : ''}</div></div></div>
-        </div>
-        ${convs.length ? `<div class="ch-sec">Conversazioni</div>` + convs.map(x => row(x.c, x.last, x.n)).join('') : `<div class="ch-empty small"><span class="material-icons-round">chat_bubble_outline</span>Ancora nessuna conversazione.<small>Tocca il tasto qui sotto e scegli una o più persone.</small></div>`}
+    return chatHead('Chat', 'Con un collega o con un gruppo, come su WhatsApp', false) + `<div class="ch-scroll">
+        ${convs.length ? `<div class="ch-sec">Conversazioni</div>` + convs.map(x => row(x.c, x.last, x.n)).join('') : `<div class="ch-empty small"><span class="material-icons-round">chat_bubble_outline</span>Ancora nessuna conversazione.<small>Tocca “Nuova chat”: scegli una persona, oppure più persone e dai un nome al gruppo.</small></div>`}
         ${chatReady ? '' : '<div class="ch-load">Collegamento…</div>'}
     </div>
     <button class="ch-fab" onclick="chatNew()"><span class="material-icons-round">add_comment</span>Nuova chat</button>`;
 }
 function chatOpen(cid) { if(!cid) return; chatOpenId = cid; chatView = 'conv'; chatMenu = false; chatSelMsg = null; chatRender(); chatScrollEnd(true); }
-function chatOpenNotes() { closeChat(); setTimeout(() => { try { meTab = 'chat'; meConv = null; } catch(e) {} openMyPage(); }, 260); }
+function chatOpenNotes() { meConv = null; chatView = 'notes'; chatMenu = false; chatSelMsg = null; chatRender(); }
+// ═══ NOTE (04/12/2026, richiesta di Mat) ═══════════════════════════════════
+// Separate dalle chat: una nota è un promemoria per un giorno ("il 12 ricordarsi di…"), per sé al
+// coordinatore, per un collega o per tutti, e sotto ognuna si scrivono i commenti.
+// Si aprono dal tasto Chat/Note (metà in basso a destra) o toccando un giorno del calendario.
+function openNotes() {
+    try { closeMenu(); } catch(e) {}
+    vibrate(); listenChat();
+    const m = chatEnsureModal();
+    meConv = null; chatView = 'notes'; chatOpenId = null; chatMenu = false; chatSelMsg = null;
+    chatRender();
+    m.style.display = 'flex'; setTimeout(() => m.classList.add('open'), 10);
+    try { setCurrentView('Note'); } catch(e) {}
+}
+function noteUnreadOf(n) { try { return noteUnreadReplies(n) + (!noteMine(n) && n.status === 'nuova' && noteTo(n) !== 'ALL' ? 1 : 0); } catch(e) { return 0; } }
+function chatNotesUnread() { try { return noteList().reduce((a, n) => a + noteUnreadOf(n), 0); } catch(e) { return 0; } }
+function noteNewFromNotes() {
+    const asC = !chatMyDriverKey() && noteIsCoord();
+    noteOpenEditor(ymd(new Date()), null, asC);
+}
+function chatNoteCard(n, t) {
+    const dt = n.date ? repDateObj(n.date) : null, mine = noteMine(n), u = noteUnreadOf(n), k = noteReplies(n).length;
+    const who = mine ? (noteTo(n) === 'COORD' ? 'Tu → coordinatore' : noteTo(n) === 'ALL' ? 'Tu → tutti' : 'Tu → ' + noteToName(n)) : noteName(n) + (noteTo(n) === 'ALL' ? ' → tutti' : noteTo(n) === 'COORD' ? ' → coordinatore' : ' → te');
+    const txt = n.text || (NOTE_PREFS[n.pref] ? 'Preferirei ' + NOTE_PREFS[n.pref].label.toLowerCase() : '');
+    return `<div class="dn-card ${u ? 'new' : ''} ${n.date && n.date < t ? 'past' : ''} ${n.date === t ? 'today' : ''}" onclick="noteOpenChat('${esc(n.id)}')">
+        <span class="dn-dd">${dt ? `<i>${esc(dt.toLocaleDateString('it-IT', { weekday: 'short' }))}</i><b>${dt.getDate()}</b><small>${esc(dt.toLocaleDateString('it-IT', { month: 'short' }))}</small>` : '<span class="material-icons-round">event_busy</span><small>senza giorno</small>'}</span>
+        <div class="dn-c"><div class="dn-r1"><b>${esc(who)}</b>${notePrefChip(n)}</div>
+            <div class="dn-tx">${esc(txt)}</div>
+            <div class="dn-r3"><span class="material-icons-round">mode_comment</span>${k ? k + (k === 1 ? ' commento' : ' commenti') : 'Commenta'}${u ? `<em>${u}</em>` : ''}${mine ? `<button class="dn-ed" onclick="event.stopPropagation();noteOpenEditor('${esc(n.date || '')}','${esc(n.id)}')" aria-label="Modifica"><span class="material-icons-round">edit</span></button>` : ''}</div></div></div>`;
+}
+function chatNotesHtml() {
+    const t = ymd(new Date()), all = noteList().filter(n => noteVisible(n));
+    const up = all.filter(n => n.date && n.date >= t).sort((a, b) => a.date.localeCompare(b.date) || String(a.createdAt).localeCompare(String(b.createdAt)));
+    const none = all.filter(n => !n.date).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const past = all.filter(n => n.date && n.date < t && n.date >= repDateAdd(t, -60)).sort((a, b) => b.date.localeCompare(a.date));
+    const sec = (ic, l, list) => list.length ? `<div class="ch-sec dn-sec"><span class="material-icons-round">${ic}</span>${l}</div>` + list.map(n => chatNoteCard(n, t)).join('') : '';
+    const body = up.length || none.length || past.length
+        ? sec('event_upcoming', 'Prossimi giorni', up) + sec('push_pin', 'Senza giorno', none) + sec('history', 'Giorni passati', past)
+        : `<div class="ch-empty"><span class="material-icons-round">sticky_note_2</span><b>Nessuna nota</b>Una nota è un promemoria per un giorno: “il 12 ricordarsi di…”. Sotto ognuna tutti quelli che la vedono possono commentare.<small>Tocca “Nuova nota”, oppure tocca un giorno nel calendario.</small></div>`;
+    return chatHead('Note', 'Promemoria sui giorni, con i commenti', false, '', 'sticky_note_2') + `<div class="ch-scroll dn-list">${body}${opNotesVer ? '' : '<div class="ch-load">Carico le note…</div>'}</div>
+    <button class="ch-fab dn-fab" onclick="noteNewFromNotes()"><span class="material-icons-round">note_add</span>Nuova nota</button>`;
+}
+const chatMeRefreshOrig = meRefreshTabs;
+meRefreshTabs = function() { if(chatView === 'notes' && chatIsOpen()) { chatRender(); return; } chatMeRefreshOrig(); };
+
 function chatConvHtml() {
     const cid = chatOpenId, selfId = chatSelfId();
     let c = chatData.conv[cid] ? Object.assign({ id: cid }, chatData.conv[cid]) : (cid === selfId ? { id: cid, members: [chatMyDriverKey() || 'COORD'] } : null);
@@ -240,7 +277,7 @@ function chatNew() { chatPick = {}; chatView = 'new'; chatRender(); }
 function chatAddPeople() { chatPick = {}; chatMenu = false; chatView = 'add'; chatRender(); }
 function chatPeople() {
     const seen = new Set(), out = [];
-    (drivers || []).forEach(d => { const k = String(d.originalName || d.name || '').toUpperCase(); if(!k || d.hidden || seen.has(k) || k === 'OSPITE' || k === 'TEST' || (typeof TEST_OP !== 'undefined' && k === String(TEST_OP).toUpperCase())) return; seen.add(k); out.push({ k, n: d.name || k }); });
+    (drivers || []).forEach(d => { const k = String(d.originalName || d.name || '').toUpperCase(); if(!k || d.hidden || seen.has(k) || k === 'OSPITE' || k === 'TEST' || k === 'TESTER' || (typeof TEST_OP !== 'undefined' && k === String(TEST_OP).toUpperCase())) return; seen.add(k); out.push({ k, n: d.name || k }); });
     out.sort((a, b) => a.n.localeCompare(b.n, 'it'));
     out.unshift({ k: 'COORD', n: 'Coordinatore' });
     return out;
@@ -318,23 +355,48 @@ function chatLeave() {
 function chatBadges() {
     const n = chatUnreadTotal();
     document.querySelectorAll('.ch-badge').forEach(b => { b.textContent = n > 99 ? '99+' : n; b.classList.toggle('visible', n > 0); });
+    const k = chatNotesUnread();
+    document.querySelectorAll('.nt-badge').forEach(b => { b.textContent = k > 99 ? '99+' : k; b.classList.toggle('visible', k > 0); });
 }
 (function chatInstall() {
-    const bme = document.querySelector('#bnav button[data-k="me"]');
+    // 04/12/2026 (Mat): Chat · Note per primo; Mostra oggi (pallino) e Menu a destra
+    const bme = document.getElementById('bnav');
     if(bme && !document.querySelector('#bnav button[data-k="chat"]')) {
-        const b = document.createElement('button'); b.dataset.k = 'chat'; b.className = 'bn-chat';
-        b.setAttribute('onclick', 'event.stopPropagation();openChat()');
-        b.innerHTML = '<span class="material-icons-round">forum</span>Chat<i class="ch-badge"></i>';
-        bme.insertAdjacentElement('afterend', b);
+        const b = document.createElement('button'); b.dataset.k = 'chat'; b.className = 'bn-chat'; b.setAttribute('aria-label', 'Chat e note');
+        b.setAttribute('onclick', 'event.stopPropagation();openChatNotePick()');
+        b.innerHTML = '<span class="bn-cn"><span class="material-icons-round">forum</span><span class="material-icons-round">sticky_note_2</span></span>Chat · Note<i class="ch-badge"></i><i class="nt-badge"></i>';
+        bme.insertAdjacentElement('afterbegin', b);
     }
-    const hme = Array.from(document.querySelectorAll('.app-actions .hdr-btn')).find(x => /openMyPage/.test(x.getAttribute('onclick') || ''));
+    const hme = Array.from(document.querySelectorAll('.app-actions .hdr-btn')).find(x => /scrollToToday/.test(x.getAttribute('onclick') || ''));
     if(hme && !document.getElementById('hdr-chat')) {
         const b = document.createElement('button'); b.id = 'hdr-chat'; b.className = 'hdr-btn hdr-chat'; b.title = 'Chat e note';
         b.setAttribute('onclick', 'event.stopPropagation();openChat()');
         b.innerHTML = '<span class="material-icons-round">forum</span><span class="hdr-lbl">Chat</span><i class="ch-badge"></i>';
         hme.insertAdjacentElement('afterend', b);
+        const n = document.createElement('button'); n.id = 'hdr-notes'; n.className = 'hdr-btn hdr-chat hdr-notes'; n.title = 'Note sui giorni';
+        n.setAttribute('onclick', 'event.stopPropagation();openNotes()');
+        n.innerHTML = '<span class="material-icons-round">sticky_note_2</span><span class="hdr-lbl">Note</span><i class="nt-badge"></i>';
+        b.insertAdjacentElement('afterend', n);
     }
     // in ascolto appena Firebase è pronto (una sola lettura del documento, poi solo le novità)
     const t = setInterval(() => { if(typeof fbReady !== 'undefined' && fbReady && !SERVER_MODE) { clearInterval(t); listenChat(); } }, 1500);
     setTimeout(() => clearInterval(t), 120000);
 })();
+// 04/12/2026 (Mat): il tasto Chat · Note apre due riquadri grandi, Chat a sinistra e Note a destra
+function openChatNotePick() {
+    vibrate();
+    let m = document.getElementById('cn-pick');
+    if(!m) {
+        m = document.createElement('div'); m.id = 'cn-pick'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Chat o note');
+        m.onclick = e => { if(e.target === m) closeChatNotePick(); };
+        document.body.appendChild(m);
+        try { BACK_BUTTON_CLOSERS['cn-pick'] = () => closeChatNotePick(); new MutationObserver(syncModalHistoryState).observe(m, { attributes: true, attributeFilter: ['class'] }); } catch(e) {}
+    }
+    const c = chatUnreadTotal(), k = chatNotesUnread();
+    m.innerHTML = `<div class="cn-box" onclick="event.stopPropagation()">
+        <button class="cn-tile chat" onclick="closeChatNotePick();openChat()"><span class="material-icons-round">forum</span><b>Chat</b><small>Con un collega o un gruppo</small>${c ? `<em>${c > 99 ? '99+' : c}</em>` : ''}</button>
+        <button class="cn-tile note" onclick="closeChatNotePick();openNotes()"><span class="material-icons-round">sticky_note_2</span><b>Note</b><small>Promemoria sui giorni</small>${k ? `<em>${k > 99 ? '99+' : k}</em>` : ''}</button>
+    </div>`;
+    m.style.display = 'flex'; setTimeout(() => m.classList.add('open'), 10);
+}
+function closeChatNotePick() { const m = document.getElementById('cn-pick'); if(!m) return; m.classList.remove('open'); setTimeout(() => { if(!m.classList.contains('open')) m.style.display = 'none'; }, 200); }

@@ -270,7 +270,6 @@
             ${swOff('showTimesD', 'Orari dei diurnisti', 'Gli orari sotto i turni da diurnista (mattina e pomeriggio in minuscolo).')}
             ${sw('showRepBars', 'Fasce di reperibilità', 'Le barre verdi e rosse delle fasce sotto i turni.')}
             ${sw('highlightMe', 'Evidenzia la mia colonna', 'Colora leggermente la tua colonna per trovarla subito.')}
-            ${sw('myColFirst', 'La mia colonna per prima', named ? 'I tuoi turni sempre nella prima colonna, accanto alla data.' : 'Disponibile dopo aver scelto chi sei.')}
             <div class="option-item"><div class="opt-txt"><span>Legenda dei colori</span><small>Cosa vuol dire ogni colore e ogni segno.</small></div>
                 <button class="btn-change-identity" onclick="closeOptionsModal();setTimeout(openColorLegend,220)"><span class="material-icons-round" style="font-size:16px">palette</span> APRI</button></div>`)}
 
@@ -287,7 +286,7 @@
             <div class="opt-block"><div class="opt-txt"><span>Tema</span><small>Automatico segue l’impostazione del telefono.</small></div>
                 ${seg('theme', [['light', 'Chiaro', 'light_mode'], ['dark', 'Scuro', 'dark_mode'], ['auto', 'Automatico', 'brightness_auto']])}</div>
             ${sw('lite', 'Modalità leggera' + (IS_IOS ? ' · consigliata su iPhone' : IS_ANDROID_PHONE ? ' · consigliata sui telefoni' : ''), 'Due mesi alla volta (gli altri si caricano scorrendo) e niente animazioni: più fluido su iPhone e telefoni meno recenti.')}
-            ${sw('ticker', 'Striscia dei turni di oggi', 'In alto, sotto la barra: chi fa mattina, pomeriggio e notte oggi.')}
+            ${sw('bigText', 'Scritte più grandi', 'Nelle finestre (Mia pagina, conteggi, menu, chat, richieste…) le scritte piccole diventano più grandi e più facili da leggere. Per il calendario c’è “Grandezza del testo” qui sopra.')}
             ${sw('haptics', 'Vibrazione al tocco', 'Una breve vibrazione quando tocchi i pulsanti.')}`)}
 
             ${card('notifications', 'Notifiche', named ? 'Gli avvisi che arrivano sul tuo telefono' : 'Solo per chi ha scelto il suo nome', `
@@ -447,7 +446,7 @@
             if(dd.date < from || (to && dd.date > to)) return;
             const f = ferieDay(dd, active, rules);
             if(f.status === 'no') { close(); return; }
-            if(cur && (dd.date - cur.end) === 86400000) { cur.end = dd.date; cur.n++; cur.minFree = Math.min(cur.minFree, f.free); }
+            if(cur && Math.round((dd.date - cur.end) / 86400000) === 1) { cur.end = dd.date; cur.n++; cur.minFree = Math.min(cur.minFree, f.free); }
             else { close(); cur = { start: dd.date, end: dd.date, n: 1, minFree: f.free, row: dd.rowIdx }; }
         });
         close();
@@ -537,7 +536,7 @@
         if(ddFrom === null) ddFrom = new Date(today.getFullYear(), today.getMonth(), 1);
         const me = prefMe();
         let active = drivers.filter(d => !d.hidden);
-        if(me && prefs.myColFirst && active.includes(me)) active = [me].concat(active.filter(d => d !== me));
+        if(me && active.includes(me)) active = [me].concat(active.filter(d => d !== me));
         if(selectedDrivers && selectedDrivers.size) active = active.filter(d => selectedDrivers.has(d.idx) || (me && d.idx === me.idx));
         const R = repData();
         let html = '', lastM = '', first = null;

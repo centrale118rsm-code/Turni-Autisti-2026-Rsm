@@ -74,9 +74,27 @@
         if(ok && info) h = h.replace('<div class="cell', '<div class="cell des-okc').replace(/<\/div>$/, '<span class="des-okt" title="Già inserito nei turni">✓</span></div>');
         return note ? h.replace('<div class="cell', '<div title="' + esc(note) + '" class="cell').replace(/<\/div>$/, '<span class="des-dot"></span></div>') : h;
     }
+    // Ferie residue dell'anno prima già messe nei turni (03/12/2026, Mat): nel calendario delle
+    // ferie desiderate si vedono in arancione, in sola lettura. Non contano fra le desiderate,
+    // non si importano e non si sovrappongono: su quel giorno non si mettono ferie o permessi.
+    function desResidueOn(d, key, y) {
+        y = y || desYear; if(!d || !finalData.length) return false;
+        const r = repRowOfDate(y + '-' + key); if(!r || shiftRowYear(r) !== y) return false;
+        const c = (finalData[r] || [])[d.idx] || {}, sub = String(c.subV || '').trim().toLowerCase();
+        if(sub === 'v') return String(c.v || '').trim().toUpperCase() === 'R' ? 'R' : true;
+        if(!(sub === 'f' && y === SHIFT_YEAR + 1 && +key.slice(0, 2) <= CO_CARRY_MONTHS && !(+c.coY > SHIFT_YEAR))) return false;
+        return String(c.v || '').trim().toUpperCase() === 'R' ? 'R' : true;
+    }
+    function desResolveShow(d, y) {
+        const out = desResolve(desDaysOf(d), y);
+        desYearDays(y).forEach(({ key }) => { if(out[key]) return; const rv = desResidueOn(d, key, y); if(rv) out[key] = { t: rv === 'R' ? 'VR' : 'V' }; });
+        return out;
+    }
     function desCellHtml0(info, mine) {
         if(!info) return mine ? '<div class="cell empty des-mine">+</div>' : '<div class="cell empty">-</div>';
         const box = t => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;">${t}</div>`;
+        if(info.t === 'V') return `<div class="cell spec-ferie" title="Ferie residue del ${desYear - 1}, già nei turni">${box('FERIE<br>RESIDUE')}</div>`;
+        if(info.t === 'VR') return `<div class="cell t-R" title="Riposo dentro le ferie residue del ${desYear - 1}, già nei turni">${box('RIPOSO<span class="des-auto">ferie residue</span>')}</div>`;
         if(info.t === 'F') return `<div class="cell spec-cong">${box('FERIE')}</div>`;
         if(info.t === 'R') return `<div class="cell t-R" title="Quinto giorno di ferie di fila: è un riposo, non scala le ferie">${box(`RIPOSO<span class="des-auto">${info.n}° giorno ferie</span>`)}</div>`;
         return `<div class="cell spec-perm">${box('PERMESSO')}</div>`;
@@ -167,7 +185,7 @@
         head.innerHTML = '<th>DATA</th>' + cols.map(d => `<th data-col="${d.idx}"${d === me ? ' class="me-col"' : ''}>${esc(d.name)}${d === me ? '<span class="des-th-tag">TU</span>' : ''}</th>`).join('');
         // giorni
         const H = holidaysFor(y), today = new Date(); let html = '', lastM = -1, row = 0;
-        const res = new Map(cols.map(d => [d.idx, desResolve(desDaysOf(d), y)]));
+        const res = new Map(cols.map(d => [d.idx, desResolveShow(d, y)]));
         desYearDays(y).forEach(({ date, key }) => {
             const m = date.getMonth(), dn = date.getDate(), wd = date.getDay();
             if(m !== lastM) {
@@ -201,7 +219,7 @@
         const y = desYear, me = desMe();
         desCols().forEach(d => {
             if(onlyIdx != null && d.idx !== onlyIdx) return;
-            const res = desResolve(desDaysOf(d), y), mine = desCanEdit(d), notes = desNotesOf(d), oks = desOkOf(d);
+            const res = desResolveShow(d, y), mine = desCanEdit(d), notes = desNotesOf(d), oks = desOkOf(d);
             document.querySelectorAll(`#des-body td[data-col="${d.idx}"]`).forEach(td => {
                 const key = td.parentNode.dataset.key, html = desCellHtml(res[key], mine, notes[key], oks[key]);
                 if(td._h !== html) { td.innerHTML = html; td._h = html; if(flashKeys && flashKeys.has(key)) { td.classList.remove('des-flash'); void td.offsetWidth; td.classList.add('des-flash'); } }
@@ -263,7 +281,7 @@
     }
     function desFillCompact() {
         const tb = document.getElementById('des-all'); if(!tb || !tb.rows.length) return;
-        const y = desYear, cols = desCols(), R = new Map(cols.map(d => [d.idx, desResolve(desDaysOf(d), y)])), N = new Map(cols.map(d => [d.idx, desNotesOf(d)])), O = new Map(cols.map(d => [d.idx, desOkOf(d)]));
+        const y = desYear, cols = desCols(), R = new Map(cols.map(d => [d.idx, desResolveShow(d, y)])), N = new Map(cols.map(d => [d.idx, desNotesOf(d)])), O = new Map(cols.map(d => [d.idx, desOkOf(d)]));
         tb.querySelectorAll('tbody tr[data-key]').forEach(tr => {
             const key = tr.dataset.key; let ass = 0;
             for(const td of tr.children) {
@@ -271,7 +289,7 @@
                     const idx = +td.dataset.col, r = R.get(idx)[key], nt = N.get(idx)[key], okd = r && O.get(idx)[key];
                     if(r) ass++;
                     const cls = 'c' + (td.classList.contains('me') ? ' me' : '') + (r ? ' ' + r.t : '') + (nt ? ' nt' : '') + (okd ? ' ok' : '');
-                    if(td.className !== cls) { td.className = cls; td.textContent = r ? r.t : ''; td.title = nt || ''; }
+                    if(td.className !== cls) { td.className = cls; if(r && r.t === 'V') td.innerHTML = '<span class="des-fr">FERIE<br>RES.</span>'; else td.textContent = r ? (r.t === 'VR' ? 'R' : r.t) : ''; td.title = nt || (r && r.t === 'V' ? 'Ferie residue' : r && r.t === 'VR' ? 'Riposo (ferie residue)' : ''); }
                 } else if(td.classList.contains('a')) {
                     const cls = 'a' + (ass >= 4 ? ' a3' : ass >= 3 ? ' a2' : ass ? ' a1' : '');
                     if(td.className !== cls) td.className = cls;
@@ -287,7 +305,7 @@
         if(!desYgWho || !cols.some(d => d.idx === desYgWho)) desYgWho = me ? me.idx : (cols[0] ? cols[0].idx : null);
         const who = cols.find(d => d.idx === desYgWho); if(!who) { box.innerHTML = ''; return; }
         const mine = desCanEdit(who), oks = who ? desOkOf(who) : {};
-        const res = who ? desResolve(desDaysOf(who), y) : {}, notes = who ? desNotesOf(who) : {};
+        const res = who ? desResolveShow(who, y) : {}, notes = who ? desNotesOf(who) : {};
         const c = who ? desCount(desDaysOf(who), y) : { f:0, p:0, auto:0 };
         const MN = Object.keys(MONTH_MAP), WD = ['L', 'M', 'M', 'G', 'V', 'S', 'D'];
         let html = `<div class="yg-who">Calendario di <select onchange="desYgWho = +this.value; desRenderYearGrid()">${cols.map(d => `<option value="${d.idx}"${d === who ? ' selected' : ''}>${esc(d.name)}${d === me ? ' (tu)' : ''}</option>`).join('')}</select>${mine ? (desAdmin && who !== me ? '<span class="des-adm-tag">ADMIN</span>' : desIsPS() ? '<span class="des-ps-tag">' + desPSTag() + '</span>' : '') : '<span>solo da vedere</span>'}</div>`;
@@ -301,11 +319,11 @@
                 const dt = new Date(y, m, d), key = String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0'), r = res[key];
                 const hol = H[m + '-' + d], wd = dt.getDay();
                 const isToday = y === today.getFullYear() && m === today.getMonth() && d === today.getDate();
-                if(r) { if(r.t === 'F') mf++; else if(r.t === 'P') mp++; }
+                if(r) { if(r.t === 'F') mf++; else if(r.t === 'P') mp++; }   // le residue (V) non contano qui
                 const cls = ['yg-d', r ? r.t : '', r && oks[key] ? 'ok' : '', (wd === 0 || wd === 6 || hol) && !r ? 'red' : '', hol ? 'hol' : '', isToday ? 'today' : '', mine ? '' : 'ro'].filter(Boolean).join(' ');
-                const tip = (hol ? hol + ' · ' : '') + (r ? (r.t === 'F' ? 'Ferie' : r.t === 'P' ? 'Permesso' : 'Riposo (' + r.n + '° giorno di ferie)') : '');
+                const tip = (hol ? hol + ' · ' : '') + (r ? (r.t === 'F' ? 'Ferie' : r.t === 'P' ? 'Permesso' : r.t === 'V' ? 'Ferie residue del ' + (y - 1) + ' (già nei turni)' : r.t === 'VR' ? 'Riposo (ferie residue)' : 'Riposo (' + r.n + '° giorno di ferie)') : '');
                 const nt = notes[key];
-                cells += `<button class="${cls}"${tip || nt ? ` title="${esc([tip, nt].filter(Boolean).join(' · '))}"` : ''}${mine ? ` data-key="${key}"` : ''} onclick="desCellTap('${key}',${who.idx})">${d}${r ? `<small>${r.t === 'F' ? 'FER' : r.t === 'P' ? 'PERM' : 'RIP'}</small>` : ''}${nt ? '<span class="des-dot"></span>' : ''}</button>`;
+                cells += `<button class="${cls}"${tip || nt ? ` title="${esc([tip, nt].filter(Boolean).join(' · '))}"` : ''}${mine ? ` data-key="${key}"` : ''} onclick="desCellTap('${key}',${who.idx})">${d}${r ? `<small>${r.t === 'F' ? 'FER' : r.t === 'P' ? 'PERM' : r.t === 'V' ? 'RES' : 'RIP'}</small>` : ''}${nt ? '<span class="des-dot"></span>' : ''}</button>`;
             }
             const sub = [mf ? mf + ' ferie' : '', mp ? mp + ' perm.' : ''].filter(Boolean).join(' · ');
             html += `<div class="yg-m${y === today.getFullYear() && m === today.getMonth() ? ' cur' : ''}"><h4>${MN[m]}<small>${sub}</small></h4><div class="yg-g">${cells}</div></div>`;
@@ -524,6 +542,7 @@
         if(!desCanEdit(d)) { desOtherTap(key, d.idx); return; }
         if(desTool === 'N') { desOpenNote(key, false, d); return; }
         if(desTool === 'I') { if(desAdmin) desImportTap(key, d); return; }
+        if((desTool === 'F' || desTool === 'P') && !desDaysOf(d)[key] && desResidueOn(d, key)) { desToast('Quel giorno è già ferie residue del ' + (desYear - 1) + ' nei turni'); return; }
         vibrate();
         if(desTool === 'B') { if(!desToggleOk([key], d) && !desDaysOf(d)[key]) desToast('Si barrano solo i giorni con ferie o permesso'); }
         else if(desTool === 'X') desSetDays([[key, null]], d);
@@ -938,6 +957,7 @@
     function desAdminOpen() {
         document.getElementById('des-mode-menu').classList.remove('open');
         if(desAdmin) { desAdminExit(); return; }
+        if(typeof isTester === 'function' && isTester()) { desAdmin = true; vibrate(); desRenderAll(false); desToast('Admin: puoi modificare le desiderate di tutti'); if(desMode === 'anno') desSetMode('tutti'); return; }   // 04/12/2026: TESTER senza password
         const m = document.getElementById('des-admin'); document.getElementById('da-pw').value = ''; document.getElementById('da-err').textContent = '';
         m.style.display = 'flex'; setTimeout(() => { m.classList.add('open'); document.getElementById('da-pw').focus(); }, 10);
     }
@@ -1171,7 +1191,7 @@
         const sc = document.getElementById('ov-scroll'), top = sc.scrollTop;
         const me = prefMe(), perm = ovAdvKind === 'perm', PR = permRules();
         let active = drivers.filter(d => !d.hidden);
-        if(me && prefs.myColFirst && active.includes(me)) active = [me].concat(active.filter(d => d !== me));
+        if(me && active.includes(me)) active = [me].concat(active.filter(d => d !== me));
         const today = new Date(); today.setHours(0, 0, 0, 0);
         const head = `<tr><th class="ov-d">Giorno</th>${active.map(d => `<th class="ov-op ${me && d.idx === me.idx ? 'me' : ''}" title="${esc(d.name)}"><span>${esc(d.name)}</span></th>`).join('')}<th class="ov-s" title="${perm ? 'Persone con permesso o recupero' : 'Persone in ferie'}">${perm ? 'Perm.' : 'Ferie'}</th></tr>`;
         let html = '', lastM = -1; ovInfo = {};

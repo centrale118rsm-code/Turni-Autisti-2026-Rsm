@@ -141,7 +141,7 @@
             const wd = dt => dt.toLocaleDateString('it-IT', { weekday:'short' });
             const from = start.getMonth() === prev.getMonth() ? `${wd(start)} ${start.getDate()}` : start.toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'long' });
             out.push([n === 1 ? f(start) : `${from} \u2013 ${f(prev)}`, n === 1 ? '1 giorno' : n + ' giorni']); };
-        dates.slice().sort((a, b) => a - b).forEach(dt => { if(prev && (dt - prev) === 86400000) prev = dt; else { flush(); start = dt; prev = dt; } });
+        dates.slice().sort((a, b) => a - b).forEach(dt => { if(prev && Math.round((dt - prev) / 86400000) === 1) prev = dt; else { flush(); start = dt; prev = dt; } });
         flush(); return out;
     }
     function absRing(used, max, col) {
@@ -312,7 +312,7 @@
 
         // proiezione prossime settimane, in base ai turni già pianificati a calendario
         // settimane intere (lunedì–domenica), a partire da quella di domani (02/12/2026)
-        const wk0 = getWeekRange(new Date(refDate.getTime() + 864e5)).start;
+        const wk0 = getWeekRange((t => (t.setDate(t.getDate() + 1), t))(new Date(refDate))).start;
         let futureDays = days.filter(dd => dd.date >= wk0);
         let weeksMap = {};
         futureDays.forEach(dd => { let wk = ymd(getWeekRange(dd.date).start); (weeksMap[wk]=weeksMap[wk]||[]).push(dd); });
@@ -418,10 +418,15 @@
         let discrepancy = Math.abs(totalMinutesA - totalMinutesB);
 
         let deltaTotal = totalMinutesA - targetHoursTotal*60;
+        // revisione 2/12: se il periodo arriva oltre oggi i numeri contano anche i turni già messi: lo si dice,
+        // così non si confonde con il saldo "ad oggi" scritto sopra
+        const hcRef = refDateForBalance(), hcFut = periodDays.some(dd => dd.date > hcRef);
+        const hcPer = hoursPeriod === 'anno' ? 'a fine anno' : hoursPeriod === 'mese' ? 'a fine mese' : 'a fine settimana';
         document.getElementById('hc-summary-row').innerHTML = `
-            <div class="hc-summary-box"><div class="hc-summary-num">${formatHM(totalMinutesA)}</div><div class="hc-summary-lbl">Ore lavorate</div></div>
+            <div class="hc-summary-box"><div class="hc-summary-num">${formatHM(totalMinutesA)}</div><div class="hc-summary-lbl">${hcFut ? 'Ore previste' : 'Ore lavorate'}</div></div>
             <div class="hc-summary-box"><div class="hc-summary-num">${formatHM(targetHoursTotal*60)}</div><div class="hc-summary-lbl">Contrattuali</div></div>
-            <div class="hc-summary-box ${deltaTotal>=0?'ok':'low'}"><div class="hc-summary-num">${deltaTotal>=0?'+':''}${formatHM(deltaTotal)}</div><div class="hc-summary-lbl">Differenza</div></div>`;
+            <div class="hc-summary-box ${deltaTotal>=0?'ok':'low'}"><div class="hc-summary-num">${deltaTotal>=0?'+':''}${formatHM(deltaTotal)}</div><div class="hc-summary-lbl">${hcFut ? 'Previsto ' + hcPer : 'Differenza'}</div></div>
+            ${hcFut ? `<div class="hc-summary-note">Previsto ${hcPer} se i turni restano questi. Il saldo vero di oggi è quello in alto (“Ad oggi”).</div>` : ''}`;
 
         let badgeEl = document.getElementById('hc-check-badge');
         if(discrepancy > 1 || unrecognizedCodes.size) {
@@ -494,14 +499,15 @@
     // Una casella cambiata da un altro coordinatore arriva subito; una casella che qui è ancora
     // da salvare resta com'è (e al salvataggio si scrive solo lei, senza toccare le altre).
     function mergeRemoteOverrides(remote, inScope) {
-        const pend = pendingKeySet();
-        const keys = new Set([...Object.keys(remote), ...Object.keys(coordEditBaseline || {}), ...Object.keys(manualOverrides)]);
+        // 04/12/2026 (velocità): si guardano solo le caselle del mese arrivato (prima tutte, per ognuno dei 16 mesi)
+        const base = coordEditBaseline || {}, keys = new Set();
+        [remote, base, manualOverrides].forEach(o => Object.keys(o).forEach(k => { if(!inScope || inScope(k)) keys.add(k); }));
         keys.forEach(k => {
-            if(inScope && !inScope(k)) return;
             const r = remote[k];
-            if(!pend.has(k)) setOrDel(manualOverrides, k, r);
+            const was = JSON.stringify(base[k] || null), mine = JSON.stringify(manualOverrides[k] || null);
+            if(was === mine) setOrDel(manualOverrides, k, r);
             else {   // casella che sto modificando, cambiata nel frattempo da un altro coordinatore
-                const was = JSON.stringify((coordEditBaseline || {})[k] || null), now = JSON.stringify(r || null), mine = JSON.stringify(manualOverrides[k] || null);
+                const now = JSON.stringify(r || null);
                 if(was !== now && now !== mine) { coordConflicts[k] = r || null; coordConflictWarnSoon(); }
             }
             setOrDel(coordEditBaseline, k, r);
@@ -900,7 +906,7 @@
     async function renderCcHistory(keepForm) {
         const main = document.getElementById('cc-main');
         if(!keepForm || !document.getElementById('hist-list')) {
-            const ops = drivers.filter(d => !d.removed).map(d => `<option value="${esc(d.originalName)}" ${histWho === d.originalName ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
+            const ops = drivers.filter(d => !d.removed && !d.test).map(d => `<option value="${esc(d.originalName)}" ${histWho === d.originalName ? 'selected' : ''}>${esc(d.name)}</option>`).join('');
             main.innerHTML = `
                 <div class="cc-panel"><div class="cc-panel-body">
                     <div class="cc-inline-form hist-form">
@@ -1337,8 +1343,8 @@
         updateCoordExitBtn();
         if(opNotesVer) notesAfterChange();   // le note degli operatori si vedono solo da coordinatore
     }
-    function isCoordLoggedIn() { try { return sessionStorage.getItem(COORD_SESSION_KEY) === coordToken('coord-ok-v2'); } catch(e) { return false; } }
-    function updateCoordExitBtn() { document.body.classList.toggle('coord-session', isCoordLoggedIn()); }
+    function isCoordLoggedIn() { if(isTester()) return true; try { return sessionStorage.getItem(COORD_SESSION_KEY) === coordToken('coord-ok-v2'); } catch(e) { return false; } }
+    function updateCoordExitBtn() { document.body.classList.toggle('coord-session', isCoordLoggedIn()); document.body.classList.toggle('is-tester', typeof isTester === 'function' && isTester()); }
     document.addEventListener('DOMContentLoaded', updateCoordExitBtn);
     // Pulsante rosso nella barra: esce subito (chiedendo prima delle modifiche non salvate).
     // Pulsante "Modifica turni" nella barra: apre subito il calendario in modifica
@@ -1387,6 +1393,7 @@
             for(let r=1; r<data.length; r++) data[r].push({ v:"", subV:"", supV:"" });
         });
         // colonna dell'operatore di prova TEST (sempre in fondo, non sta nelle impostazioni condivise)
+        const oldT = header.indexOf('TEST'); if(oldT >= 3 && !header.includes(TEST_OP)) header[oldT] = TEST_OP;   // vecchio nome
         if(!header.includes(TEST_OP)) { header.push(TEST_OP); for(let r=1; r<data.length; r++) data[r].push({ v:"", subV:"", supV:"" }); }
         return data;
     }
@@ -1514,6 +1521,7 @@
         importa:      { title:'Importa da Excel', sub:'Porta nell’app i turni aggiornati dal file Excel, controllando prima cosa cambia.' },
         operatori:    { title:'Operatori', sub:'Aggiungi, rimuovi, riordina le colonne o nascondi temporaneamente un operatore.' },
         ore:          { title:'Conteggio ore', sub:'Ore lavorate rispetto al contratto (5 giorni, 36 h), per settimana, mese e anno.' },
+        automatiche:  { title:'Richieste automatiche', sub:'Scegli quali richieste dei colleghi entrano da sole nei turni: ogni volta ti arriva la conferma e puoi annullarla.' },
         note:         { title:'Note', sub:'Note degli operatori per te (richieste e preferenze per un giorno) e note che mandi tu a un collega o a tutti.' },
         messaggi:     { title:'Messaggi all’apertura', sub:'Messaggi che tutti vedono quando aprono l’app, per i giorni scelti e per i secondi che decidi.' },
         coppie:       { title:'Chi lavora con chi', sub:'Quanti turni ognuno ha fatto insieme a ogni collega, per distribuire le coppie in modo equo.' },
@@ -1542,7 +1550,7 @@
     function ccRenderSection() {
         const main = document.getElementById('cc-main'); if(!main) return;
         if(!finalData.length) { main.innerHTML = `<div class="cc-empty"><span class="msym">hourglass_top</span>Sto caricando il file dei turni…</div>`; return; }
-        ({ panoramica:renderCcOverview, modifica:renderCcEdit, bozza:renderCcDraft, importa:renderCcImport, operatori:renderCcOperators, ore:renderCcHours, reperibilita:renderCcReperibilita, coppie:renderCcPairs, note:renderCcNotes, messaggi:renderCcMessages, ferie:renderCcFerie, riportare:renderCcSync, storico:renderCcHistory, dati:renderCcData, impostazioni:renderCcSettings })[ccSection]();
+        ({ panoramica:renderCcOverview, modifica:renderCcEdit, bozza:renderCcDraft, importa:renderCcImport, operatori:renderCcOperators, ore:renderCcHours, reperibilita:renderCcReperibilita, automatiche:renderCcAuto, coppie:renderCcPairs, note:renderCcNotes, messaggi:renderCcMessages, ferie:renderCcFerie, riportare:renderCcSync, storico:renderCcHistory, dati:renderCcData, impostazioni:renderCcSettings })[ccSection]();
         ccUpdateNavCounts();
     }
     function ccRefreshIfOpen() {

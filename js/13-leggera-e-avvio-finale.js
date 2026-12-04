@@ -14,7 +14,11 @@
         mbCache = list; mbFor = finalData; mbLen = finalData.length; return list;
     }
     // 02/12/2026: in Modifica turni dal telefono si disegnano solo i mesi vicini (si aggiungono scorrendo)
-    function liteOn() { return !!(prefs && (prefs.lite || liteDevice())) || (typeof coordEditModeActive !== 'undefined' && coordEditModeActive && twVP.w <= 700); }
+    // 04/12/2026 (Mat: "deve essere velocissima"): i mesi vicini si disegnano sempre a finestre, anche sul
+    // computer (prima il calendario intero: 700 giorni × tutte le colonne, secondi di attesa a ogni ridisegno).
+    // Lo stile alleggerito (niente animazioni e ombre) resta solo per chi lo sceglie o per i telefoni Android/iPhone.
+    function liteOn() { return true; }
+    function liteStyleOn() { return !!(prefs && (prefs.lite || liteDevice())); }
     function liteBlockOf(r) { return monthBlocks().findIndex(b => r >= b.start && r <= b.end); }
     function liteTodayRow() { const t = new Date(); t.setHours(0, 0, 0, 0); const d = buildDaysIndex().find(x => x.date.getTime() === t.getTime()); return d ? d.rowIdx : null; }
     function liteCheckRange() {
@@ -77,7 +81,7 @@
     // Tutte le caselle uguali: larghezza e altezza = quelle del contenuto più ingombrante
     // (più un piccolo margine). Si misura il calendario intero dopo ogni ridisegno; dopo una
     // modifica di poche righe si misurano solo quelle e le caselle possono solo crescere.
-    let cellFit = { w: 0, h: 0 };
+    let cellFit = { w: 0, h: 0 }, fitMode = '', fitSeen = new Set();
     function fitCalendarCells(onlyRows, headEl) {
         const table = document.getElementById('main-table'); if(!table) return;
         let headH = 0;
@@ -103,11 +107,26 @@
         let probe = document.getElementById('cell-probe');
         if(!probe) { probe = document.createElement('div'); probe.id = 'cell-probe'; probe.setAttribute('aria-hidden', 'true'); document.body.appendChild(probe); }
         const uniq = new Map(); cells.forEach(c => { const k = c.className + '|' + c.innerHTML; if(!uniq.has(k)) uniq.set(k, c); });
-        probe.innerHTML = ''; uniq.forEach(c => probe.appendChild(c.cloneNode(true)));
+        // 04/12/2026 (velocità): si misurano solo le caselle mai viste con queste impostazioni; le altre hanno già la loro misura
+        const fmk = (typeof calCompactOn === 'function' && calCompactOn() ? 'c' : 'n') + ((prefs && prefs.textSize) || '') + (document.body.className.match(/pref-no-times(-d)?|pref-no-repbar|pref-text-\w+/g) || []).join() + innerWidth;
+        if(fitMode !== fmk) { fitMode = fmk; fitSeen = new Set(); }
+        const fresh = [...uniq.keys()].filter(k => !fitSeen.has(k)), known = fitSeen.size > 0 && cellFit.w > 0;
+        if(!fresh.length && known) { if(headEl) { headH = Math.ceil(headEl.getBoundingClientRect().height); fitHead(); } return; }
+        fresh.forEach(k => fitSeen.add(k)); if(fitSeen.size > 3000) fitSeen = new Set(fresh);
+        probe.innerHTML = ''; fresh.forEach(k => probe.appendChild(uniq.get(k).cloneNode(true)));
         if(headEl) headH = Math.ceil(headEl.getBoundingClientRect().height);   // stessa lettura delle copie: un solo ricalcolo
         measure([...probe.children]); probe.innerHTML = '';
         fitHead();
-        if(onlyRows) { w = Math.max(w, cellFit.w); h = Math.max(h, cellFit.h); }
+        if(onlyRows || known) { w = Math.max(w, cellFit.w); h = Math.max(h, cellFit.h); }
+        // 04/12/2026 (Mat): nei mesi ancora vuoti (es. maggio 2027) le caselle "-" sono strette e i nomi
+        // in alto si accorciavano a "P…": si tiene la misura dei mesi con i turni (ricordata sul telefono).
+        if(!onlyRows) {
+            const fk = 'cell_fit_v1_' + (typeof calCompactOn === 'function' && calCompactOn() ? 'c' : 'n') + '_' + ((prefs && prefs.textSize) || 'normal') + '_' + (typeof liteOn === 'function' && liteOn() ? 'l' : 'f') + '_' + (innerWidth > 700 ? 'w' : 'p');
+            const hasData = cells.some(c => (c.textContent || '').replace(/[\s\-\u2013\u2014\u00b7]/g, '').length > 0);
+            let mem = null; try { mem = JSON.parse(localStorage.getItem(fk) || 'null'); } catch(e) {}
+            if(hasData && w && h) { try { localStorage.setItem(fk, JSON.stringify({ w, h })); } catch(e) {} }
+            else { if(mem && mem.w) { w = Math.max(w, mem.w); h = Math.max(h, mem.h); } if(cellFit.w) { w = Math.max(w, cellFit.w); h = Math.max(h, cellFit.h); } }
+        }
         if(!w || !h) return;
         cellFit = { w, h };
         const W = Math.ceil(w) + 11, H = Math.ceil(h) + 7;   // 28/11/2026 sera: Mat vuole le caselle un pochino più grandi (prima +5 e +1)
@@ -1096,43 +1115,132 @@
         'driver-filter-dropdown': closeDriverFilterDropdown,
         'menu-dropdown': toggleMenu
     };
-    let modalHistoryPushed = false;
-    let currentBackButtonModalId = null;
-
-    function findOpenTrackedModal() {
-        for(const id in BACK_BUTTON_CLOSERS) {
-            const el = document.getElementById(id);
-            if(el && el.classList.contains('open')) return id;
-        }
-        return null;
+    // ── TASTO INDIETRO (rifatto il 03/12/2026, Mat: "indietro deve andare indietro, non chiudere l'app") ──
+    // Sopra la pagina dell'app c'è sempre UNA voce di cronologia "guardia". Ogni indietro la consuma e
+    // l'app fa un passo indietro: chiude la finestra più in alto (o torna alla schermata precedente dentro
+    // quella finestra), poi rimette la guardia. Sul calendario senza niente aperto il primo indietro mostra
+    // "Premi di nuovo per uscire": solo il secondo, entro 2,5 secondi, esce dall'app.
+    // Le finestre in BACK_BUTTON_CLOSERS hanno la loro funzione; tutte le altre si chiudono col loro
+    // pulsante di chiusura (X, Chiudi, Indietro) trovato da solo.
+    let modalHistoryPushed = false, currentBackButtonModalId = null;   // compatibilità con il codice che li legge
+    let backGuard = false, backExitTimer = null;
+    function backPushGuard() {
+        if(backGuard || backExitTimer || (typeof SERVER_MODE !== 'undefined' && SERVER_MODE)) return;
+        try { history.pushState({ backGuard: 1 }, ''); backGuard = true; } catch(e) {}
     }
-    function syncModalHistoryState() {
-        const openId = findOpenTrackedModal();
-        if(openId && !modalHistoryPushed) {
-            history.pushState({ modalId: openId }, '');
-            modalHistoryPushed = true;
-            currentBackButtonModalId = openId;
-        } else if(!openId && modalHistoryPushed) {
-            // Il popup è stato chiuso dal codice (es. tap sulla X), non dal tasto
-            // indietro: consumiamo la voce di cronologia aggiunta senza riaprire nulla.
-            modalHistoryPushed = false;
-            currentBackButtonModalId = null;
-            history.back();
-        }
+    function syncModalHistoryState() { backPushGuard(); }
+    ['pointerdown', 'keydown'].forEach(t => window.addEventListener(t, () => { if(!backGuard) backPushGuard(); }, { capture: true, passive: true }));
+    function backVisible(el) {
+        if(!el || !el.isConnected) return false;
+        const cs = getComputedStyle(el);
+        if(cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.05) return false;
+        const r = el.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+        const w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0)), h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+        return w * h > 0.06 * vw * vh;
+    }
+    function backZ(el) { let z = 0; for(let x = el; x && x !== document.body; x = x.parentElement) { const v = parseInt(getComputedStyle(x).zIndex); if(!isNaN(v) && v > z) z = v; } return z; }
+    const BACK_SKIP = /^(bottom-nav|bnav|app-header|side-drag-handle|loader|toast|cc-toast|install-banner)/;
+    function backOverlays() {
+        const out = new Set();
+        Object.keys(BACK_BUTTON_CLOSERS).forEach(id => { const el = document.getElementById(id); if(!el) return;
+            const on = id === 'menu-dropdown' ? el.style.display === 'flex' : el.classList.contains('open');
+            if(on && (id === 'menu-dropdown' || backVisible(el) || getComputedStyle(el).display !== 'none')) out.add(el); });
+        document.querySelectorAll('body > *, .open, [id$="-modal"], [id$="-popup"], [id$="-sheet"], [id$="-overlay"], [id$="-view"], [role="dialog"]').forEach(el => {
+            if(out.has(el) || (el.id && BACK_SKIP.test(el.id)) || ['SCRIPT', 'STYLE', 'LINK', 'MAIN', 'HEADER', 'NAV'].includes(el.tagName)) return;
+            if(el.id && BACK_BUTTON_CLOSERS[el.id]) return;   // ha la sua regola qui sopra
+            const cs = getComputedStyle(el); if(cs.position !== 'fixed') return;
+            if(el.id === 'richieste-panel' || el.id === 'esempio-panel') { if(backVisible(el)) out.add(el); return; }
+            if(!el.classList.contains('open') && !/(display:\s*(flex|block|grid))/.test(el.getAttribute('style') || '')) return;   // solo finestre aperte dal codice
+            if(backVisible(el)) out.add(el);
+        });
+        return [...out];
+    }
+    function backTop() {
+        const list = backOverlays(); if(!list.length) return null;
+        return list.sort((a, b) => { if(a.contains(b)) return 1; if(b.contains(a)) return -1; const d = backZ(b) - backZ(a); if(d) return d; return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1; })[0];
+    }
+    // pulsante di chiusura dentro la finestra: X, Chiudi, Indietro, Annulla
+    function backCloseButton(el) {
+        const cands = [...el.querySelectorAll('button, [onclick], a[role="button"], .close, [class*="close"]')].filter(b => b.offsetParent !== null || getComputedStyle(b).position === 'fixed');
+        const score = b => {
+            const t = ((b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + (b.textContent || '')).toLowerCase().trim(), oc = (b.getAttribute('onclick') || '').toLowerCase(), cl = (b.className && b.className.baseVal === undefined ? b.className : '').toLowerCase();
+            if(/^(arrow_back|chevron_left|arrow_back_ios)/.test(t) || /indietro/.test(t) || /back\(/.test(oc)) return 4;
+            if(/open|apri|go\(|show/.test(oc)) return 0;   // apre qualcos'altro: non è una chiusura
+            if(/^close\b|^×$|^✕$|chiudi/.test(t) || /close|chiudi/.test(oc) || /(^|[\s-])close/.test(cl)) return 3;
+            if(/annulla$|più tardi$|^ok$|^fatto$/.test(t)) return 1;
+            return 0;
+        };
+        let best = null, bs = 0; cands.forEach(b => { const s = score(b); if(s > bs) { bs = s; best = b; } });
+        return best;
+    }
+    function backGenericClose(el) {
+        if(el.id === 'richieste-panel' && window.closeRichiestePanel) { window.closeRichiestePanel(); return true; }
+        if(el.id === 'esempio-panel' && window.closeEsempioPanel) { window.closeEsempioPanel(); return true; }
+        const b = backCloseButton(el);
+        if(b) { b.click(); return true; }
+        if(el.getAttribute('onclick')) { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); if(!backVisible(el)) return true; }
+        el.classList.remove('open'); el.style.display = 'none'; return true;
+    }
+    // passi indietro dentro una finestra (prima di chiuderla)
+    const BACK_INNER = [];
+    // Menu: da un sottomenu si torna al menu di prima
+    BACK_INNER.push(el => { if(el.id !== 'menu-dropdown' || typeof menuPath === 'undefined' || !menuPath.length) return false; menuBack(); return true; });
+    // Avvisi: dal dettaglio si torna alla lista
+    BACK_INNER.push(el => { const d = document.getElementById('av-det'); if(el.id !== 'notif-center-modal' || !d || !d.classList.contains('open') || !window.avClose) return false; window.avClose(); return true; });
+    // Area coordinatore: si torna alla sezione di prima
+    const ccBackHist = [];
+    (function() {
+        if(typeof ccGo !== 'function') return;
+        const orig = ccGo; let skip = false;
+        ccGo = function(sec) {
+            const c = document.getElementById('coord-console'), open = c && c.classList.contains('open');
+            if(!open) ccBackHist.length = 0;
+            else if(!skip && typeof ccSection !== 'undefined' && ccSection && ccSection !== sec) { ccBackHist.push(ccSection); if(ccBackHist.length > 30) ccBackHist.shift(); }
+            return orig.apply(this, arguments);
+        };
+        BACK_INNER.push(el => { if(el.id !== 'coord-console' || !ccBackHist.length || !document.getElementById('cc-app').classList.contains('show')) return false; skip = true; try { ccGo(ccBackHist.pop()); } finally { skip = false; } return true; });
+    })();
+    function backHandle() {
+        const el = backTop(); if(!el) return false;
+        for(const f of BACK_INNER) { try { if(f(el)) return true; } catch(e) {} }
+        const fn = el.id && BACK_BUTTON_CLOSERS[el.id];
+        if(fn) { try { fn(); } catch(e) { console.warn('Indietro:', e); backGenericClose(el); } return true; }
+        return backGenericClose(el);
+    }
+    function backToast(msg) {
+        let t = document.getElementById('back-toast');
+        if(!t) { t = document.createElement('div'); t.id = 'back-toast'; t.style.cssText = 'position:fixed;left:50%;bottom:calc(var(--bnav-h, 64px) + 18px);transform:translateX(-50%);z-index:100000;background:rgba(15,23,42,.92);color:#fff;padding:10px 18px;border-radius:999px;font:600 14px/1.3 inherit;font-family:inherit;box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none;transition:opacity .2s;white-space:nowrap'; document.body.appendChild(t); }
+        t.textContent = msg; t.style.opacity = '1'; clearTimeout(t._h); t._h = setTimeout(() => { t.style.opacity = '0'; }, 2200);
     }
     window.addEventListener('popstate', () => {
-        if(currentBackButtonModalId && BACK_BUTTON_CLOSERS[currentBackButtonModalId]) {
-            modalHistoryPushed = false;
-            const fn = BACK_BUTTON_CLOSERS[currentBackButtonModalId];
-            currentBackButtonModalId = null;
-            fn();
-        }
+        if(!backGuard) return;   // non è la nostra guardia (es. pagina aperta da un link)
+        backGuard = false;
+        let done = false; try { done = backHandle(); } catch(e) { console.warn('Indietro:', e); }
+        if(done) { if(navigator.vibrate) try { navigator.vibrate(8); } catch(e) {} backPushGuard(); return; }
+        // calendario senza finestre aperte: il prossimo indietro (entro 2,5 s) esce davvero
+        backToast('Premi di nuovo indietro per uscire');
+        backExitTimer = setTimeout(() => { backExitTimer = null; backPushGuard(); }, 2500);
     });
-    Object.keys(BACK_BUTTON_CLOSERS).forEach(id => {
-        const el = document.getElementById(id);
-        if(!el) return;
-        new MutationObserver(syncModalHistoryState).observe(el, { attributes:true, attributeFilter:['class'] });
-    });
+    // 04/12/2026 (Mat): i tasti della barra in basso (e quelli in alto) aprono UNA pagina alla volta:
+    // se sei in Avvisi e tocchi Mia pagina, Avvisi si chiude e si apre Mia pagina (e viceversa).
+    const NAV_PAGES = { me: ['me-modal'], notif: ['notif-center-modal'], chat: ['chat-modal', 'cn-pick'], menu: ['menu-dropdown'], oggi: [] };
+    const NAV_CLOSE = { 'chat-modal': () => closeChat(), 'me-modal': () => closeMyPage(), 'notif-center-modal': () => closeNotifCenter(), 'menu-dropdown': () => closeMenu() };
+    function navKeyOf(b) {
+        if(b.dataset && b.dataset.k && NAV_PAGES[b.dataset.k]) return b.dataset.k;
+        const oc = b.getAttribute('onclick') || '';
+        return /openMyPage/.test(oc) ? 'me' : /openNotifCenter/.test(oc) ? 'notif' : /openChat|openNotes|openChatNotePick/.test(oc) ? 'chat' : /toggleMenu/.test(oc) ? 'menu' : /scrollToToday/.test(oc) ? 'oggi' : null;
+    }
+    function navCloseOthers(key) {
+        const keep = NAV_PAGES[key] || [];
+        backOverlays().forEach(el => {
+            if(keep.includes(el.id)) return;
+            try { const f = NAV_CLOSE[el.id] || BACK_BUTTON_CLOSERS[el.id]; if(f) f(); else backGenericClose(el); } catch(e) { console.warn('Barra:', e); }
+        });
+    }
+    document.addEventListener('click', e => {
+        const b = e.target.closest && e.target.closest('#bnav > button, .app-actions > .hdr-btn'); if(!b) return;
+        const k = navKeyOf(b); if(k) navCloseOthers(k);
+    }, true);
 
     // ══════════════════════════════════════════════════════════════════
     // MANIGLIA LATERALE — apre/chiude il pannello Richieste trascinando in orizzontale.

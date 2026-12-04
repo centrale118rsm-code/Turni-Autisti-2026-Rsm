@@ -15,6 +15,21 @@
     const NOTE_STATUS = { nuova: 'Inviata', vista: 'Vista dal coordinatore', fatta: 'Gestita dal coordinatore' };
     var opNotesReady = false;
     let opNotes = {}, opNotesVer = 0, noteIdxCache = null, noteEditCtx = null, edNotesOpen = false, edNotesAll = false;
+    // 04/12/2026 (Mat): nota "a tutti" con un giorno che fa lampeggiare quel giorno nel calendario
+    // (es. "Cena di Natale" il 17 dicembre). Campo hl = colore scelto ('' = non lampeggia).
+    const NOTE_EV_COLORS = { rosso: '#dc2626', arancio: '#f97316', verde: '#16a34a', viola: '#9333ea', blu: '#2563eb' };
+    let noteEvCache = null;
+    function noteEventsOn(iso) {
+        if(!iso || !opNotesVer) return [];
+        if(!noteEvCache || noteEvCache.v !== opNotesVer) { const m = {}; noteList().forEach(n => { if(n.hl && NOTE_EV_COLORS[n.hl] && noteTo(n) === 'ALL' && n.date) (m[n.date] = m[n.date] || []).push(n); }); noteEvCache = { v: opNotesVer, m }; }
+        return noteEvCache.m[iso] || [];
+    }
+    function noteEvDateAttrs(iso) {
+        const ev = noteEventsOn(iso); if(!ev.length) return null;
+        const t = ev.map(n => n.text || '').filter(Boolean);
+        return { cls: ' note-ev', style: ` style="--ev:${NOTE_EV_COLORS[ev[0].hl]}"`, title: t.join(' · '), tag: `<span class="note-ev-tag"><span class="material-icons-round">celebration</span>${esc((t[0] || '').slice(0, 40))}</span>` };
+    }
+    function noteSetEv(k) { vibrate(); const c = noteEditCtx; if(!c) return; c.hl = c.hl === k ? '' : k; document.querySelectorAll('#note-modal .note-evc button').forEach(b => b.classList.toggle('on', b.dataset.c === c.hl)); }
     function noteIsCoord() { return !!isCoordinator || isCoordLoggedIn(); }
     function noteTo(n) { return (n && n.to) || 'COORD'; }
     function noteMeDriver() { return myCalDriver(); }
@@ -85,7 +100,8 @@
             if(finalData.length && document.querySelector('#table-body tr[data-row]')) renderTable();
             if(edNotesOpen) edNotesRender();
             if(noteChatId) noteChatRender(true);
-            if(document.getElementById('me-tabs-wrap') && meTab === 'chat') { const ta = document.getElementById('me3-text'), keep = ta ? ta.value : ''; meRefreshTabs(); const tb = document.getElementById('me3-text'); if(tb && keep) tb.value = keep; if(meConv) meChatScrollEnd(); }
+            if(typeof chatBadges === 'function') chatBadges();   // numerino delle Note sul tasto Chat/Note
+            if((document.getElementById('me-tabs-wrap') && meTab === 'chat') || (typeof chatIsOpen === 'function' && chatIsOpen() && chatView === 'notes')) { const ta = document.getElementById('me3-text'), keep = ta ? ta.value : ''; meRefreshTabs(); const tb = document.getElementById('me3-text'); if(tb && keep) tb.value = keep; if(meConv) meChatScrollEnd(); }
             const hub = document.getElementById('note-hub'); if(hub && hub.classList.contains('open')) noteHubRender();
             const cc = document.getElementById('coord-console');
             if(cc && cc.classList.contains('open') && ccSection === 'note') renderCcNotes();
@@ -118,7 +134,7 @@
         if(!asCoord && prefOwner() === 'OSPITE') { ccToast('Per scrivere una nota scegli prima chi sei.', true); return; }
         const t0 = n ? noteTo(n) : (asCoord ? 'ALL' : 'COORD');
         noteEditCtx = { iso: n ? n.date || '' : (iso || ''), id: n ? n.id : null, pref: n ? n.pref || '' : '', asCoord,
-            kind: t0 === 'COORD' ? 'COORD' : (t0 === 'ALL' ? 'ALL' : 'ONE'), who: t0 !== 'COORD' && t0 !== 'ALL' ? t0 : '', push: n ? !!n.push : true };
+            kind: t0 === 'COORD' ? 'COORD' : (t0 === 'ALL' ? 'ALL' : 'ONE'), who: t0 !== 'COORD' && t0 !== 'ALL' ? t0 : '', push: n ? !!n.push : true, hl: n ? n.hl || '' : '' };
         let el = document.getElementById('note-modal');
         if(!el) {
             el = document.createElement('div'); el.id = 'note-modal'; el.className = 'cc-scope';
@@ -136,9 +152,11 @@
                 <label class="note-lbl">A chi</label>
                 <div class="note-prefs note-kinds">${kinds.map(([k, l]) => `<button data-k="${k}" class="${c.kind === k ? 'on' : ''}" onclick="noteSetKind('${k}')">${l}</button>`).join('')}</div>
                 <select id="note-who" class="note-who" style="${c.kind === 'ONE' ? '' : 'display:none'}" onchange="noteEditCtx.who=this.value;noteEdPriv()"><option value="">Scegli il collega…</option>${people}</select>
-                ${asCoord ? `<label class="note-lbl" for="note-date">Giorno <small>(facoltativo)</small></label><input type="date" id="note-date" class="note-date-in" value="${esc(c.iso)}" onchange="noteEditCtx.iso=this.value">` : ''}
+                <label class="note-lbl" for="note-date">Giorno <small>(facoltativo)</small></label><input type="date" id="note-date" class="note-date-in" value="${esc(c.iso)}" onchange="noteEditCtx.iso=this.value">
                 <div id="note-pref-box" style="${c.kind === 'COORD' ? '' : 'display:none'}"><label class="note-lbl">Per questo giorno preferirei <small>(facoltativo)</small></label>
                 <div class="note-prefs">${Object.keys(NOTE_PREFS).map(k => `<button data-p="${k}" class="${c.pref === k ? 'on' : ''}" onclick="noteSetPref('${k}')">${NOTE_PREFS[k].label}</button>`).join('')}</div></div>
+                <div id="note-ev-box" class="note-ev-box" style="${c.kind === 'ALL' ? '' : 'display:none'}"><label class="note-lbl">Fai lampeggiare il giorno sul calendario <small>(facoltativo, serve il giorno)</small></label>
+                <div class="note-evc">${Object.keys(NOTE_EV_COLORS).map(k => `<button data-c="${k}" class="${c.hl === k ? 'on' : ''}" style="--ev:${NOTE_EV_COLORS[k]}" onclick="noteSetEv('${k}')" title="${k}"><span></span>${k}</button>`).join('')}</div></div>
                 <label class="note-lbl" for="note-text">Messaggio</label>
                 <textarea id="note-text" maxlength="500" rows="4">${esc(n ? n.text : '')}</textarea>
                 <label class="note-push" id="note-push-box"><input type="checkbox" id="note-push" ${c.push ? 'checked' : ''} onchange="noteEditCtx.push=this.checked;noteEdPriv()"><span class="material-icons-round">notifications_active</span><span><b>Invia notifica sul telefono</b><small id="note-push-t"></small></span></label>
@@ -168,6 +186,7 @@
         document.querySelectorAll('#note-modal .note-kinds button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
         document.getElementById('note-who').style.display = k === 'ONE' ? '' : 'none';
         document.getElementById('note-pref-box').style.display = k === 'COORD' ? '' : 'none';
+        const evb = document.getElementById('note-ev-box'); if(evb) evb.style.display = k === 'ALL' ? '' : 'none';
         noteEdPriv();
     }
     function noteSetPref(k) { vibrate(); if(!noteEditCtx) return; noteEditCtx.pref = noteEditCtx.pref === k ? '' : k; document.querySelectorAll('#note-modal .note-prefs button[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === noteEditCtx.pref)); }
@@ -178,11 +197,12 @@
         const pref = c.kind === 'COORD' ? c.pref || '' : '';
         if(!text && !pref) { ccToast('Scrivi il messaggio' + (c.kind === 'COORD' ? ' o scegli una preferenza.' : '.'), true); return; }
         if(c.kind === 'ONE' && !c.who) { ccToast('Scegli il collega a cui mandarla.', true); return; }
+        if(c.kind === 'ALL' && c.hl && !c.iso) { ccToast('Per farla lampeggiare scegli il giorno.', true); return; }
         vibrate();
         const now = new Date().toISOString(), old = c.id ? opNotes[c.id] : null, me = noteMeDriver();
         const id = c.id || ('n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
         // una nota cambiata torna "nuova": chi la riceve deve rileggerla
-        const val = { author: c.asCoord ? 'COORD' : (me ? me.originalName : prefOwner()), to: c.kind === 'ONE' ? c.who : c.kind, date: c.iso || '', text, pref, status: 'nuova', createdAt: old ? old.createdAt : now, updatedAt: now, push: c.kind !== 'COORD' && !!c.push };
+        const val = { author: c.asCoord ? 'COORD' : (me ? me.originalName : prefOwner()), to: c.kind === 'ONE' ? c.who : c.kind, date: c.iso || '', text, pref, status: 'nuova', createdAt: old ? old.createdAt : now, updatedAt: now, push: c.kind !== 'COORD' && !!c.push, hl: c.kind === 'ALL' && c.iso ? c.hl || '' : '' };
         if(c.asCoord) val.authorName = (userIdentity && userIdentity !== 'Ospite') ? userIdentity : (coordinatorName || '');
         noteCloseEditor();
         if(noteWrite(id, val)) ccToast(old ? 'Nota aggiornata' : 'Nota inviata a ' + noteToName(val));
@@ -327,7 +347,7 @@
         const l = noteReplies(n);
         const at = iso => iso ? new Date(iso).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
         return `<div class="nchat-orig"><b>${esc(noteName(n))}</b> ${noteToChip(n)} ${notePrefChip(n)}<p>${esc(n.text || '')}</p><small>scritta il ${esc(at(n.createdAt))}${n.updatedAt && n.updatedAt !== n.createdAt ? ' · modificata' : ''}</small></div>
-            ${l.length ? `<div class="nchat-sep">${l.length} ${l.length === 1 ? 'risposta' : 'risposte'}</div>` : `<div class="nchat-empty">Ancora nessuna risposta.${noteReplyAs(n) ? ' Scrivi tu la prima qui sotto.' : ''}</div>`}
+            ${l.length ? `<div class="nchat-sep">${l.length} ${l.length === 1 ? 'commento' : 'commenti'}</div>` : `<div class="nchat-empty">Ancora nessun commento.${noteReplyAs(n) ? ' Scrivi tu il primo qui sotto.' : ''}</div>`}
             ${l.map(r => { const me = noteReplyMine(r); return `<div class="nchat-msg ${me ? 'me' : ''}"><span class="who">${esc(me ? 'Tu' + (r.by === 'COORD' ? ' (coordinatore)' : '') : noteReplyName(r))}</span><div class="txt">${esc(r.text)}</div><div class="at">${esc(at(r.at))}${me ? `<button onclick="noteReplyDelete('${n.id}','${r.id}')" title="Elimina la risposta" aria-label="Elimina la risposta"><span class="material-icons-round">delete</span></button>` : ''}</div></div>`; }).join('')}`;
     }
     function noteChatRender(update) {
@@ -344,8 +364,8 @@
                 <div class="nchat-head"><span class="material-icons-round">forum</span><div><h4 id="nchat-title">Nota di ${esc(noteName(n))}</h4><small><span>${esc(noteWhen(n.date, true))}</span>${noteTo(n) === 'ALL' ? ' · a tutti' : ' · ' + (noteTo(n) === 'COORD' ? 'per il coordinatore' : 'per ' + esc(noteToName(n)))}</small></div>
                     <button class="cc-icon-btn" onclick="noteCloseChat()" aria-label="Chiudi"><span class="material-icons-round">close</span></button></div>
                 <div class="nchat-list">${noteChatListHtml(n)}</div>
-                ${as ? `<div class="nchat-as">Rispondi come <b>${esc(as.by === 'COORD' ? 'Coordinatore' + (as.byName ? ' (' + as.byName + ')' : '') : noteReplyName(as))}</b>${noteTo(n) === 'ALL' ? ' · la vedono tutti' : ' · la vede solo chi vede questa nota'}</div>
-                <div class="nchat-foot"><textarea id="nchat-text" rows="1" maxlength="500" placeholder="Scrivi una risposta…" oninput="this.style.height='auto';this.style.height=Math.min(120,this.scrollHeight)+'px'"></textarea><button class="nchat-send" onclick="noteReplySend()" aria-label="Invia"><span class="material-icons-round">send</span></button></div>`
+                ${as ? `<div class="nchat-as">Commenti come <b>${esc(as.by === 'COORD' ? 'Coordinatore' + (as.byName ? ' (' + as.byName + ')' : '') : noteReplyName(as))}</b>${noteTo(n) === 'ALL' ? ' · la vedono tutti' : ' · la vede solo chi vede questa nota'}</div>
+                <div class="nchat-foot"><textarea id="nchat-text" rows="1" maxlength="500" placeholder="Scrivi un commento…" oninput="this.style.height='auto';this.style.height=Math.min(120,this.scrollHeight)+'px'"></textarea><button class="nchat-send" onclick="noteReplySend()" aria-label="Invia"><span class="material-icons-round">send</span></button></div>`
                 : `<div class="nchat-foot"><div class="nchat-ro">Per rispondere scegli prima chi sei.</div></div>`}
             </div>`;
             const l2 = el.querySelector('.nchat-list'); setTimeout(() => { l2.scrollTop = l2.scrollHeight; }, 30);
@@ -1025,6 +1045,7 @@
             if(d.test) return;
             const a = absCountFor(d, all);
             operatori[d.originalName] = { name: d.name, co:{ used:a.allow.co, max:a.max.co }, str:{ used:a.allow.sp, max:a.max.sp }, pn:{ used:a.allow.pn, max:a.max.pn } };
+            if(typeof PERM_HOURLY !== 'undefined' && PERM_HOURLY.pl && a.hours) operatori[d.originalName].pl = { used: Math.round((a.hours.pl || 0) * 100) / 100, max: PERM_HOURLY.pl.max };   // ore di permesso legge (03/12: saldi nel portale)
         });
         const json = stableJson({ year: SHIFT_YEAR, operatori });
         if(json === saldiLast) return;
@@ -1072,35 +1093,23 @@
                 <div class="me4-bar" style="background:color-mix(in srgb, ${col} 18%, transparent)"><i style="width:${pc(q.done)}%;background:${col}"></i>${plan ? `<i class="plan" style="width:${pc(plan)}%;background:repeating-linear-gradient(135deg, ${col} 0 4px, color-mix(in srgb, ${col} 45%, transparent) 4px 8px)"></i>` : ''}</div>
                 <small>fatti ${fmt(q.done, r.h)} su ${q.max}${r.h ? 'h' : ''}${extra ? ' · ' + extra : ''}</small></div>`; };
         const extra = [['Malattia', ab.counts.m], ['Recuperi', ab.counts.r], ['Festivi non lavorati', ab.counts.nl]].filter(x => x[1]);
-        // ore (come in infermieri): ore del mese, fatte finora e saldo da gennaio, con il tasto "Le mie ore"
-        const mi = today.getFullYear() === SHIFT_YEAR ? today.getMonth() : (today.getFullYear() > SHIFT_YEAR ? 11 : 0), mdays = all.filter(dd => dd.monthIdx === mi);
-        const worked = mdays.reduce((a, dd) => a + computeDayInfo(dd.rowIdx, d.idx).minutes, 0);
-        const target = contractMinutesFor(getContractHours(d.idx), mdays.map(dd => dd.date), d.idx);
-        const workedSoFar = mdays.filter(dd => dd.date <= today).reduce((a, dd) => a + computeDayInfo(dd.rowIdx, d.idx).minutes, 0);
-        const bal = computeDriverBalance(d.idx), balCls = bal <= -AI_THRESHOLD_LOW ? 'neg' : bal >= AI_THRESHOLD_HIGH ? 'pos' : '';
+        // 03/12 (Mat): tolta la scheda "Le mie ore" da La mia pagina (restano nel menu Ore)
         body.innerHTML = `
             <div class="me2-head"><b>${esc(d.name)}</b><small>${today.toLocaleDateString('it-IT', { weekday:'long', day:'numeric', month:'long' })}</small></div>
-            <div class="me-card me2-card"><h4><span class="material-icons-round">schedule</span>Le mie ore</h4>
-                <div class="me-kv me-bal"><span>Saldo da gennaio a oggi</span><b class="${balCls}">${fmtHM(bal, true) || '0:00'}</b></div>
-                <div class="me-hours"><span>${MONTH_NAMES_IT[mi].charAt(0).toUpperCase() + MONTH_NAMES_IT[mi].slice(1)}</span><b>${fmtHM(worked)} <small>/ ${fmtHM(target)}</small></b></div>
-                <div class="me-bar"><i style="width:${Math.min(100, target ? worked / target * 100 : 0).toFixed(0)}%"></i></div>
-                <div class="me-kv"><span>Fatte finora nel mese</span><b>${fmtHM(workedSoFar)}</b></div>
-                <button class="me-more" onclick="closeMyPage();setTimeout(() => { openHoursModal(); setTimeout(() => openHoursDetail(${d.idx}, ${mi}), 350); }, 250)"><span class="material-icons-round">query_stats</span>Dettaglio delle mie ore</button>
-            </div>
+                        <div id="me-tabs-wrap" class="me-cal-first">${meTabsHtml(d)}</div>
             <div class="me-card me2-card"><h4><span class="material-icons-round">beach_access</span>Le mie assenze ${SHIFT_YEAR}</h4>
                 <div class="me4-list">${rows.map(absRow).join('')}</div>
                 ${extra.length ? `<div class="me2-extra">${extra.map(x => `<span>${x[0]} <b>${x[1]}</b> ${x[1] === 1 ? 'giorno' : 'giorni'}</span>`).join('')}</div>` : ''}
                 <button class="me-more" onclick="closeMyPage();setTimeout(() => { openAbsModal(); setTimeout(() => absOpenDetail(${d.idx}), 350); }, 250)"><span class="material-icons-round">event_busy</span>Dettaglio delle mie assenze</button>
-            </div>
-            <div id="me-tabs-wrap">${meTabsHtml(d)}</div>`;
+            </div>`;
         meChatScrollEnd();
     }
     // ── Schede in fondo alla mia pagina (28/11/2026, richiesta di Mat) ──────────
     // Chat (come WhatsApp: elenco delle conversazioni, poi la conversazione), Turni,
     // Reperibilità e Ore. Le note e le loro risposte sono i messaggi della chat.
-    let meTab = 'chat', meConv = null;
+    let meTab = 'rep', meConv = null;
     // 02/12/2026 (Mat): Note e Messaggi in una scheda sola: in alto le conversazioni, sotto le note per giorno
-    const ME_TABS = [['chat', 'forum', 'Note e messaggi'], ['rep', 'phone_in_talk', 'Reperibilità']];   // 29/11/2026: tolta la scheda Turni (Mat)
+    const ME_TABS = [['rep', 'phone_in_talk', 'Reperibilità']];   // 03/12/2026 (Mat): note e chat solo dalla Chat in basso   // 29/11/2026: tolta la scheda Turni (Mat)
     function meSetTab(t) { vibrate(); meTab = t === 'note' ? 'chat' : t; meConv = null; meRefreshTabs(); }
     function meOpenConv(k) { vibrate(); meConv = k; meRefreshTabs(); meChatScrollEnd(); }
     function meRefreshTabs() { const w = document.getElementById('me-tabs-wrap'), d = myCalDriver && myCalDriver(); if(w) w.innerHTML = meTabsHtml(d || meDriverNow()); }
@@ -1111,12 +1120,12 @@
         const unread = meConvs().reduce((a, c) => a + c.unread, 0);
         const bar = `<div class="me3-tabs">${ME_TABS.map(([k, ic, l]) => `<button class="${meTab === k ? 'on' : ''}" onclick="meSetTab('${k}')"><span class="material-icons-round">${ic}</span>${l}${k === 'chat' && unread ? `<i>${unread}</i>` : ''}</button>`).join('')}</div>`;
         let body = '';
-        if(meTab === 'note') meTab = 'chat';
+        if(meTab !== 'rep') meTab = 'rep';
         if(meTab === 'chat') body = meConv ? meConvHtml(meConv) : meNotesMsgsHtml();
         else if(meTab === 'turni') body = meTurniHtml(d);
         else if(meTab === 'rep') body = meRepHtml(d);
-        else body = meNoteHtml();
-        return bar + `<div class="me3-pane">${body}</div>`;
+        else body = meRepHtml(d);
+        return ME_TABS.length > 1 ? bar + `<div class="me3-pane">${body}</div>` : body;   // 03/12 (Mat): chat e note solo dalla Chat in basso
     }
     // con chi è la conversazione di una nota: il collega, il coordinatore o "tutti"
     function meConvKey(n) { const t = noteTo(n); if(t === 'ALL') return 'ALL'; if(noteMine(n)) return t; return n.author === 'COORD' ? 'COORD' : String(n.author).toUpperCase(); }

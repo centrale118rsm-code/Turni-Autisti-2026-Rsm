@@ -72,7 +72,8 @@
         const tit = Object.assign({}, repExcelMap(), repTurniSaved, repTurniEdits);
         Object.keys(tit).forEach(k => { if(!tit[k]) delete tit[k]; });
         const ces = {};
-        if(TEAM_AS && asBibbia.autoSyncReperibilita !== false) Object.keys(asProdCessioni).forEach(k => { ces[k] = asProdCessioni[k]; });   // cessioni dell'app in uso
+        if(TEAM_AS) Object.keys(asProdCessioni).forEach(k => { const c = asProdCessioni[k], rid = typeof auPortalId === 'function' && auPortalId(c.requestId) ? c.requestId : '';   // cessioni dal portale: se spuntate in Automatiche
+            if(rid && typeof auPasses === 'function' ? auPasses(rid, 'copertura_reperibilita', c.updatedAt) : asBibbia.autoSyncReperibilita !== false) ces[k] = c; });
         Object.keys(repCessioniSaved).forEach(k => { ces[k] = repCessioniSaved[k]; });
         Object.keys(repCessioniEdits).forEach(k => { if(repCessioniEdits[k]) ces[k] = repCessioniEdits[k]; else delete ces[k]; });
         const days = {};
@@ -761,10 +762,10 @@
         let list = (selectedDrivers.size === 0) ? visibleDrivers : visibleDrivers.filter(d => selectedDrivers.has(d.idx));
         const td = testColVisible() && drivers.find(d => d.test);
         // da TEST si vede per prima; in Modifica turni da TEST resta solo la sua colonna, così le prove non toccano i colleghi
-        if(td) list = coordEditModeActive ? [td] : [td].concat(list);
+        if(td) list = [td].concat(list);   // 04/12/2026 (Mat): anche in Modifica turni il TESTER vede e modifica tutte le colonne
         const me = prefMe(); rtMeIdx = me ? me.idx : null;
         // preferenza "la mia colonna per prima" (non in modifica turni: lì resta l'ordine vero)
-        if(me && prefs.myColFirst && !coordEditModeActive && list.includes(me)) list = [me].concat(list.filter(d => d !== me));
+        if(me && !coordEditModeActive && list.includes(me)) list = [me].concat(list.filter(d => d !== me));
         // colonne messe in evidenza toccando i nomi: affiancate per prime, nell'ordine in cui si toccano
         focusCols = focusCols.filter(i => list.some(d => d.idx === i));
         if(focusCols.length) list = focusCols.map(i => list.find(d => d.idx === i)).concat(list.filter(d => !focusCols.includes(d.idx)));
@@ -900,7 +901,9 @@
         const pClass = countP <= 1 ? 'dsc-p dsc-alert-3' : 'dsc-p';
         const chk = coordEditModeActive ? dayChecks().rows[i] : null;
         if(chk && chk.day.length) dateClass += ' chk-warn';
-        let html = `<td class="${dateClass}"${chk && chk.day.length ? ` title="${esc(chk.day.join(' \u00b7 '))}"` : ''}>${dNum}<small>${dayWeek}</small>${holidayName?`<div class="holiday-name">${String(holidayName).toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase())}</div>`:""}<div class="day-staff-counts"><span class="${mClass}" title="Operatori mattina">M<b>${countM}</b></span><span class="${pClass}" title="Operatori pomeriggio">P<b>${countP}</b></span>${nightBadge}</div></td>`;
+        const nev = typeof noteEvDateAttrs === 'function' ? noteEvDateAttrs(ymd(dateObj)) : null;   // 04/12: evento per tutti, il giorno lampeggia
+        if(nev) dateClass += nev.cls;
+        let html = `<td class="${dateClass}"${nev ? nev.style : ''}${coordEditModeActive ? '' : ` onclick="event.stopPropagation();dayStaffOpen(${i})"`}${chk && chk.day.length ? ` title="${esc(chk.day.join(' \u00b7 '))}"` : nev ? ` title="${esc(nev.title)}"` : ''}>${dNum}<small>${dayWeek}</small>${nev ? nev.tag : ''}${holidayName?`<div class="holiday-name">${String(holidayName).toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase())}</div>`:""}<div class="day-staff-counts"><span class="${mClass}" title="Operatori mattina">M<b>${countM}</b></span><span class="${pClass}" title="Operatori pomeriggio">P<b>${countP}</b></span>${nightBadge}</div></td>`;
 
         let prevRow = finalData[i-1];
         const isoDate = ymd(dateObj); fmtDateCtx = isoDate;

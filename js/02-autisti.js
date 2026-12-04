@@ -71,23 +71,25 @@
             snap.forEach(doc => {
                 const x = doc.data(); if(!x || !x.date || x.slotIndex === undefined || x.slotIndex === null) return;
                 const p = String(x.date).split('-'); if(p.length !== 3) return;
-                m[ymd(new Date(+p[0], +p[1] - 1, +p[2])) + '_' + (+x.slotIndex)] = { newDriver: x.newDriver || '', originalDriver: x.originalDriver || '', requestId: x.requestId || '', id: doc.id, prod: true };
+                m[ymd(new Date(+p[0], +p[1] - 1, +p[2])) + '_' + (+x.slotIndex)] = { newDriver: x.newDriver || '', originalDriver: x.originalDriver || '', requestId: x.requestId || '', updatedAt: x.updatedAt || '', id: doc.id, prod: true };
             });
             asProdCessioni = m; repInvalidate(); if(typeof repAfterRemoteChange === 'function') repAfterRemoteChange();
         }, e => console.warn('Cessioni reperibilità non leggibili:', e));
         // cambi turno approvati (si applicano solo se attivi nella Bibbia, come nell'app in uso)
         db.collection('turno_overrides').onSnapshot(snap => {
             const m = {};
-            snap.forEach(doc => { const x = doc.data(); if(!x || !x.date || !x.driverA || !x.driverB) return; (m[x.date] = m[x.date] || []).push({ a: asNorm(x.driverA), b: asNorm(x.driverB) }); });
+            snap.forEach(doc => { const x = doc.data(); if(!x || !x.date || !x.driverA || !x.driverB) return; (m[x.date] = m[x.date] || []).push({ a: asNorm(x.driverA), b: asNorm(x.driverB), rid: x.requestId || '', kind: x.kind || 'cambio_turno', ts: x.updatedAt || '' }); });
             asSwaps = m; refreshAfterRemoteOverrides();
         }, e => console.warn('Cambi turno non leggibili:', e));
     }
     function asApplySwaps() {
-        if(!asBibbia.autoApplyCambioTurno || !Object.keys(asSwaps).length || !finalData.length) return;
+        if(!Object.keys(asSwaps).length || !finalData.length) return;
+        const ok = s => typeof auPasses === 'function' ? auPasses(s.rid, s.kind, s.ts) : !!asBibbia.autoApplyCambioTurno;   // spunte di Area coordinatore › Automatiche
         const header = finalData[0];
         for(let r = 1; r < finalData.length; r++) {
             const iso = repRowDate(r), sw = iso && asSwaps[iso]; if(!sw) continue;
             sw.forEach(s => {
+                if(!ok(s)) return;
                 const ia = header.findIndex((h, i) => i >= 3 && asNorm(h) === s.a), ib = header.findIndex((h, i) => i >= 3 && asNorm(h) === s.b);
                 if(ia < 3 || ib < 3) return;
                 const row = finalData[r], t = row[ia];
@@ -281,7 +283,34 @@
     // COORDINATORE: account del coordinatore (invece di "Ospite"). TEST: operatore finto per le prove,
     // con una colonna sua che vede solo chi entra come TEST, fuori da ogni conteggio.
     // Tutti e due si scelgono con la password del coordinatore (chiesta una volta sola su ogni telefono).
-    const COORD_ID = 'COORDINATORE', TEST_OP = 'TEST';
+    const COORD_ID = 'COORDINATORE', TEST_OP = 'TESTER';   // 03/12/2026 (Mat): l'account TEST diventa TESTER, con tutti i permessi
+    // telefoni che erano entrati come TEST: passano a TESTER
+    try { ['infermieri_identity_name'].forEach(k => { if(localStorage.getItem(k) === 'TEST') localStorage.setItem(k, TEST_OP); });
+        if(localStorage.getItem('id_pw_ok_TEST') === '1') localStorage.setItem('id_pw_ok_' + TEST_OP, '1');
+        ['acct118_prova', 'acct118'].forEach(k => { const a = JSON.parse(localStorage.getItem(k) || 'null'); if(a && a.name === 'TEST') { a.name = TEST_OP; localStorage.setItem(k, JSON.stringify(a)); } }); } catch(e) {}
+    // 04/12/2026 (Mat): entrando come TESTER si sceglie se avere autorizzazioni illimitate ('full')
+    // o simulare un dipendente ('dip': niente coordinatore né admin, avvisi solo personali, colonna TESTER).
+    function testerMode() { try { return localStorage.getItem('tester_mode') || ''; } catch(e) { return ''; } }
+    function isTester() { return typeof userIdentity !== 'undefined' && userIdentity === TEST_OP && testerMode() !== 'dip'; }
+    let testerAsking = false;
+    async function testerChooseMode(force) {
+        if(testerAsking || typeof userIdentity === 'undefined' || userIdentity !== TEST_OP || typeof ccDialog !== 'function') return;
+        if(!force && testerMode()) return;
+        testerAsking = true; const was = testerMode();
+        try {
+            try { closeMenu(); } catch(e) {}
+            const v = await ccDialog('Accesso TESTER', 'Come vuoi usare l’app? Puoi cambiarlo quando vuoi dal Menu.', [
+                { label: 'Simula un dipendente', kind: '', value: 'dip' },
+                { label: 'Autorizzazioni illimitate', kind: 'primary', value: 'full' }]);
+            if(!v) { if(!was) try { localStorage.setItem('tester_mode', 'full'); } catch(e) {} return; }
+            try { localStorage.setItem('tester_mode', v); } catch(e) {}
+            if(v !== (was || 'full')) location.reload();
+        } finally { testerAsking = false; }
+    }
+    setTimeout(function testerBootAsk() {
+        try { if(userIdentity !== TEST_OP) { localStorage.removeItem('tester_mode'); return; } } catch(e) { return; }
+        if(!testerMode()) testerChooseMode();
+    }, 2500);
     const PW_IDENTITIES = [COORD_ID, TEST_OP];
     const ID_PW_H = ['4402503b9ecdaa8a6a505ff84dab56a22e076cb373f9106cb2458d6e3c18569a'];   // password del coordinatore (03/12/2026: una sola, la stessa ovunque)
     function identityPwOk(pw) { return pwMatch(String(pw || '').trim().toLowerCase(), ID_PW_H); }
@@ -335,7 +364,9 @@
         return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
     }
     function gateOkHash() { try { return localStorage.getItem(GATE_OK_KEY) || ''; } catch(e) { return ''; } }
-    function gateLocked() { return GATE_ENABLED && !SERVER_MODE && !!(appGate && appGate.on && appGate.hash) && gateOkHash() !== appGate.hash && gateSessionHash !== appGate.hash; }
+    // 04/12/2026 (Mat): TESTER ha libero accesso, niente password d'ingresso dell'app
+    function testerHere() { if(typeof isTester === 'function' && isTester()) return true; try { return localStorage.getItem('infermieri_identity_name') === TEST_OP || /"name":"TESTER"/.test(localStorage.getItem('acct118_prova') || '') || /"name":"TESTER"/.test(localStorage.getItem('acct118') || ''); } catch(e) { return false; } }
+    function gateLocked() { return !testerHere() && GATE_ENABLED && !SERVER_MODE && !!(appGate && appGate.on && appGate.hash) && gateOkHash() !== appGate.hash && gateSessionHash !== appGate.hash; }
     function gateApply(g) {
         const prevSig = JSON.stringify([appGate, appGatePw]);
         appGatePw = (g && typeof g === 'object' && typeof g.pw === 'string') ? g.pw : '';
@@ -429,7 +460,7 @@
     const ACCT_T = ACCT_TEAMS[ACCT_TEAM], ACCT_O = ACCT_TEAMS[ACCT_OTHER];
     function acctRead() { try { const a = JSON.parse(localStorage.getItem(ACCT_KEY) || 'null'); return a && a.name && (ACCT_TEAMS[a.team] || a.team === 'all') ? a : null; } catch(e) { return null; } }
     // own = operatore di questa app · other = entrato dall'altra app (sola lettura) · fam = familiare (sola lettura) · need = serve l'accesso
-    function acctKind(a) { if(!a) return 'need'; if(a.team === 'all') return ACCT_SHARED_ID[a.name] ? 'own' : 'need'; if(a.view === 'fam') return a.team === ACCT_TEAM ? 'fam' : 'need'; return a.team === ACCT_TEAM ? 'own' : 'other'; }
+    function acctKind(a) { if(!a) return 'need'; if(a.name === TEST_OP && a.view !== 'fam') return 'own';   /* 04/12/2026 (Mat): TESTER vale in tutte e due le app */ if(a.team === 'all') return ACCT_SHARED_ID[a.name] ? 'own' : 'need'; if(a.view === 'fam') return a.team === ACCT_TEAM ? 'fam' : 'need'; return a.team === ACCT_TEAM ? 'own' : 'other'; }
     const ACCT_ME0 = acctRead();
     let acctNeed = ACCT_ENABLED && !SERVER_MODE && acctKind(ACCT_ME0) === 'need';
     const ACCT_RO = (!ACCT_ENABLED || SERVER_MODE || acctNeed || acctKind(ACCT_ME0) === 'own') ? null : ACCT_ME0;
@@ -524,7 +555,17 @@
             : (own ? `<button onclick="acctFamStart(true)"><span class="material-icons-round">family_restroom</span>Sono un familiare</button><button onclick="acctSwitchTeam('${ACCT_OTHER}')"><span class="material-icons-round">${ACCT_O.ico}</span>Sei un ${ACCT_O.one}? Entra con il tuo account</button>`
                    : `<button onclick="acctSwitchTeam('${ACCT_TEAM}')"><span class="material-icons-round">arrow_back</span>Torna agli ${ACCT_T.many}</button>`);
         const names = acctTeamNames(t);
-        if(!names.length) { box.innerHTML = `<div class="acct-wait">${own || !acctLoaded ? 'Carico i nomi…' : 'Elenco non ancora disponibile: riprova più tardi.'}</div>`; return; }
+        if(!names.length) {
+            // Primo accesso senza rete o rete lenta (03/12/2026): non restare fermi su "Carico i nomi…" senza spiegazioni
+            const off = navigator.onLine === false, slow = window.__acctWaitSlow;
+            if(!off && !slow && !window.__acctWaitT) window.__acctWaitT = setTimeout(() => { window.__acctWaitSlow = true; acctRenderList(); }, 15000);
+            if(!window.__acctOnl) { window.__acctOnl = true; window.addEventListener('online', () => { window.__acctWaitSlow = false; window.__acctWaitT = null; acctRenderList(); }); window.addEventListener('offline', () => acctRenderList()); }
+            const retry = `<button class="acct-retry" onclick="location.reload()" style="margin-top:12px;padding:10px 18px;border:none;border-radius:12px;background:#2563eb;color:#fff;font:800 14px 'Plus Jakarta Sans',sans-serif;cursor:pointer">Riprova</button>`;
+            box.innerHTML = off ? `<div class="acct-wait"><b>Sei senza connessione.</b><br>Per il primo accesso serve internet: accendi i dati o il Wi‑Fi e tocca Riprova.<br>${retry}</div>`
+                : slow && (own || !acctLoaded) ? `<div class="acct-wait"><b>Non riesco a caricare i nomi.</b><br>La connessione sembra lenta o assente: controllala e tocca Riprova.<br>${retry}</div>`
+                : `<div class="acct-wait">${own || !acctLoaded ? 'Carico i nomi…' : 'Elenco non ancora disponibile: riprova più tardi.'}</div>`;
+            return;
+        }
         const q = ((document.getElementById('acct-search') || {}).value || '').trim().toLowerCase();
         const hit = n => !q || (n + ' ' + acctFirst(t, n)).toLowerCase().includes(q);
         const btn = n => `<button class="acct-name" onclick="acctPick(this.dataset.n)" data-n="${esc(n)}">${acctMono(n)}<span class="acct-nm"><b>${esc(n)}</b>${acctFirst(t, n) ? `<span>${esc(acctFirst(t, n))}</span>` : ACCT_PW_NAMES.includes(n) ? '<span>Password coordinatore</span>' : ACCT_SHARED.includes(n) ? '<span>Infermieri e autisti</span>' : ''}</span><span class="material-icons-round acct-go">chevron_right</span></button>`;
@@ -535,6 +576,8 @@
     }
     function acctSwitchTeam(t) { vibrate(); acctListTeam = t; acctFamMode = false; const q = document.getElementById('acct-search'); if(q) q.value = ''; acctRenderList(); document.getElementById('acct-gate').scrollTop = 0; }
     function acctFamStart(on) { vibrate(); acctFamMode = !!on; acctListTeam = ACCT_TEAM; const q = document.getElementById('acct-search'); if(q) q.value = ''; acctRenderList(); document.getElementById('acct-gate').scrollTop = 0; }
+    // schermata d'accesso: dopo 15 s senza nomi (o senza rete) compare il messaggio con Riprova, anche se i dati non arrivano mai
+    setTimeout(() => { try { if(acctNeed && document.getElementById('acct-step-list')) acctRenderList(); } catch(e) {} }, 2000);
     function acctEye() {
         const show = document.getElementById('acct-pw').type === 'password';
         ['acct-pw', 'acct-pw2'].forEach(id => document.getElementById(id).type = show ? 'text' : 'password');
@@ -576,7 +619,10 @@
     }
     function acctBack() { vibrate(); acctSel = null; acctShowStep('list'); }
     function acctBad(msg) {
-        document.getElementById('acct-err').textContent = msg;
+        // revisione 2/12: a chi sbaglia la password si dice cosa fare se l'ha dimenticata
+        const err = document.getElementById('acct-err');
+        err.textContent = msg;
+        if(msg === 'Password sbagliata' && acctStep !== 'shared') { const h = document.createElement('small'); h.className = 'acct-err-help'; h.textContent = 'L’hai dimenticata? Chiedi al coordinatore: la riporta a quella provvisoria e poi ne scegli una nuova.'; err.appendChild(h); }
         const c = document.getElementById('acct-step-pw'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake');
         vibrate();
     }
@@ -887,37 +933,17 @@
     console.log('[Identità] Letta da localStorage all\'avvio:', userIdentity || '(nessuna)');
     let identityRecoveryPromise = null;
 
-    // Personalizza subito la schermata di apertura se conosciamo già chi è
+    // Schermata di apertura: solo il saluto secondo l'ora
     function applySplashWelcome() {
-        const titleEl = document.getElementById('splash-welcome-title');
-        const subEl = document.getElementById('splash-welcome-sub');
-        const helloEl = document.getElementById('splash-hello');
-        if(!titleEl || !subEl) return;
-        const now = new Date(), h = now.getHours();
-        const saluto = h < 5 ? 'Buonanotte' : h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera';
-        if(userIdentity) {
-            if(helloEl) helloEl.textContent = saluto;
-            titleEl.textContent = userIdentity;          // cognome (o nome dell'accesso) di chi è entrato
-            subEl.textContent = 'Turni Autisti';
-        } else {
-            if(helloEl) helloEl.textContent = 'Centrale operativa 118';
-            titleEl.textContent = 'Turni Autisti';
-            subEl.textContent = 'Centrale 118';
-        }
-        const clk = document.getElementById('splash-clock');
-        if(clk) clk.textContent = String(h).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + ' · ' + now.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
-        splashFit();
+        const helloEl = document.getElementById('splash-hello'); if(!helloEl) return;
+        const h = new Date().getHours();
+        const nm = userIdentity && userIdentity !== 'Ospite' ? String(userIdentity).toLowerCase().replace(/(^|[\s'-])\S/g, c => c.toUpperCase()) : '';
+        helloEl.textContent = (h < 5 ? 'Buonanotte' : h < 13 ? 'Buongiorno' : h < 18 ? 'Buon pomeriggio' : 'Buonasera') + (nm ? ',' : '');   // 04/12/2026 (Mat): saluto e nome di chi entra, niente data o ora
+        const nmEl = document.getElementById('splash-name'); if(nmEl) nmEl.textContent = nm;
+        // il nome non deve uscire dallo schermo: se è lungo la scritta si rimpicciolisce
+        const t = helloEl.parentNode; t.classList.toggle('has-nm', !!nm); t.style.fontSize = '';
+        for(let i = 0, f = parseFloat(getComputedStyle(t).fontSize); i < 30 && f > 22 && t.scrollWidth > window.innerWidth - 8; i++) { f -= 2; t.style.fontSize = f + 'px'; }
     }
-    // il cognome va a capo solo tra le parole; se una parola non ci sta, la scritta si rimpicciolisce
-    function splashFit() {
-        const t = document.getElementById('splash-welcome-title'); if(!t || !t.offsetParent) return;
-        t.style.fontSize = '';
-        let f = parseFloat(getComputedStyle(t).fontSize);
-        const words = t.textContent.trim().split(/\s+/).length;
-        for(let i = 0; i < 60 && f > 26 && (t.scrollWidth > t.clientWidth + 2 || t.getBoundingClientRect().height > f * .92 * Math.min(words, 2) + 4); i++) { f -= 2; t.style.fontSize = f + 'px'; }
-    }
-    try { document.fonts.ready.then(splashFit); } catch(e) {}
-    addEventListener('resize', splashFit);
     applySplashWelcome();
     function getDeviceLabel() {
         const ua = navigator.userAgent;
@@ -1096,7 +1122,7 @@
     async function selectIdentity(name) {
         vibrate();
         if(name !== userIdentity && PW_IDENTITIES.includes(name) && !identityPwRemembered(name)) {
-            const ok = await pwAsk({ icon: name === COORD_ID ? 'supervisor_account' : 'science', title: name, text: name === COORD_ID ? 'Account del coordinatore: inserisci la password.' : 'Operatore di prova, fuori da ogni conteggio: inserisci la password.', check: identityPwOk, cancel: true });
+            const ok = await pwAsk({ icon: name === COORD_ID ? 'supervisor_account' : 'science', title: name, text: name === COORD_ID ? 'Account del coordinatore: inserisci la password.' : 'Account tester: tutti i permessi (coordinatore compreso), fuori da ogni conteggio. Inserisci la password.', check: identityPwOk, cancel: true });
             if(!ok) return;
             try { localStorage.setItem('id_pw_ok_' + name, '1'); } catch(e) {}
         }
@@ -1145,7 +1171,11 @@
     function appErrFlush() {
         if(SERVER_MODE || !fbReady || !APP_ERR.queue.length || !fbAuth || !fbAuth.currentUser) return;
         const items = APP_ERR.queue.splice(0), FV = firebase.firestore.FieldValue;
-        asNoopRef().doc(sessionId).set({ errors: FV.arrayUnion(...items), errCount: FV.increment(items.length), lastErrorAt: FV.serverTimestamp() }, { merge:true }).catch(() => {});
+        // autisti: le sessioni dell'app in uso non si toccano, quindi gli errori vanno in un documento
+        // del giorno (admin_config/<ns>errori_AAAA-MM-GG), letto dal pannello coordinatore (scheda Errori)
+        const its = items.map(e => Object.assign({}, e, { stack: String(e.stack || '').slice(0, 300) }));
+        let dev = ''; try { dev = getDeviceLabel(); } catch(e) {}
+        cfgRef('errori_' + ymd(new Date())).set({ s: { [sessionId]: { identity: userIdentity || '', device: dev, userAgent: String(navigator.userAgent || '').slice(0, 200), errors: FV.arrayUnion(...its), errCount: FV.increment(its.length), lastErrorAt: FV.serverTimestamp() } } }, { merge:true }).catch(() => {});
     }
     function setCurrentView(label) {
         const changed = currentViewLabel !== label;
@@ -1226,14 +1256,16 @@
     // in arrivo dal portale Richieste vengono inviate SOLO a chi risulta loggato
     // con lo stesso nome qui impostato. ──────────────────────────────────────
     let coordinatorName = COORD_DEFAULT;
-    let isCoordinator = false;
+    let isCoordinator = userIdentity === TEST_OP && testerMode() !== 'dip';   // TESTER: coordinatore da subito (04/12/2026), tranne se simula un dipendente
     function normalizeNameForMatch(n) {
         return (n || "").toString().toUpperCase().trim();
     }
     let richiesteListenerStarted = false;
     function checkIfIAmCoordinator() {
-        isCoordinator = userIdentity === COORD_ID || !!(userIdentity && coordinatorName && normalizeNameForMatch(userIdentity) === normalizeNameForMatch(coordinatorName))
-            || AS_OPERATORI.includes(String(userIdentity || '').toUpperCase());   // autisti: Pazzaglia, Barbieri e Centrale ricevono le richieste
+        if(userIdentity === 'TEST') userIdentity = TEST_OP;
+        try { if(userIdentity === TEST_OP) { if(!testerMode()) setTimeout(() => testerChooseMode(), 900); } else if(userIdentity) localStorage.removeItem('tester_mode'); } catch(e) {}   // 04/12: TESTER sceglie la modalità
+        isCoordinator = userIdentity === COORD_ID || (userIdentity === TEST_OP && testerMode() !== 'dip') || !!(userIdentity && coordinatorName && normalizeNameForMatch(userIdentity) === normalizeNameForMatch(coordinatorName))
+            || AS_OPERATORI.includes(String(userIdentity || '').toUpperCase());   // autisti: Barbieri e Centrale ricevono le richieste
         if(isCoordinator && !richiesteListenerStarted && fbReady) { richiesteListenerStarted = true; listenIncomingRequests(); }
         if(opNotesVer) { notesAfterChange(); noteNotify(); }
     }
@@ -1288,16 +1320,24 @@
     function notifyCoordinatorOfNewRequest(r, reqId, quiet) {
         if(!isCoordinator) return;
         if(reqId && notifHistory.some(n => n.reqId === reqId && n.owner === prefOwner())) return;   // già notificata su questo telefono
+        if(typeof auSkipArrival === 'function' && auSkipArrival(Object.assign({ id: reqId }, r))) return;   // ferie/permesso automatico: arriva la conferma quando entra nei turni
         const { label, periodo, swap } = reqParts(r), info = reqIsAutoCessione(r);
         const msg = `<b>${esc(r.name || '—')}</b><br><span style="font-size:0.85rem;color:var(--text-sec)">${esc(label + swap)}${periodo ? ' · ' + esc(periodo) : ''}${info ? ' · inserita in automatico' : ''}</span>`;
         // la cessione di reperibilità è già nel calendario: solo un avviso informativo (tra turni e reperibilità)
-        const extra = info ? { kind: 'rep', title: 'Cessione di reperibilit\u00e0', detail: `${r.name || '—'}${swap} · ${periodo} · gi\u00e0 inserita in automatico` } : {};
+        const extra = info ? { kind: r.type === 'copertura_reperibilita' ? 'rep' : 'turni', title: r.type === 'copertura_reperibilita' ? 'Cessione di reperibilit\u00e0' : label + ' passato in automatico', detail: `${r.name || '—'}${swap} · ${periodo} · gi\u00e0 inserita in automatico` } : {};
         notifHistory.unshift(Object.assign({ id: Date.now()+Math.random(), ts: Date.now(), text: msg, read:false, archived:false, date:new Date().toLocaleString(), type:'richiesta', reqId: reqId || null, owner: prefOwner() }, extra));
         saveNotifications(); updateBadge();
         if(!quiet) showRichiestaAlert(r.name, label, swap, periodo, reqId, info);
     }
     // Cessione di reperibilità dal portale: entra da sola nel calendario (nessuna approvazione).
-    function reqIsAutoCessione(r) { return !!r && r.type === 'copertura_reperibilita' && !r.obscured && r.autoApplied !== false; }
+    // Dal 03/12 vale anche per cambi turno e cambi riposo: quello che è spuntato in Area coordinatore › Automatiche.
+    function reqIsAutoCessione(r) {
+        if(!r || r.obscured) return false;
+        const pass = t => typeof auPasses === 'function' ? auPasses(r.id, t, r.timestamp) : t === 'copertura_reperibilita';
+        if(r.type === 'copertura_reperibilita') return r.autoApplied !== false && !(r.needsAccept === true && !r.accepted) && pass(r.type);   // la cessione dai portali aspetta l'ok del collega
+        if(r.type === 'cambio_turno' || r.type === 'cambio_riposo') return pass(r.type);
+        return false;
+    }
     // Ultima richiesta già vista dal coordinatore su questo telefono (data di invio della richiesta).
     function reqSeenKey() { return 'req_seen_ts_' + normalizeNameForMatch(coordinatorName || ''); }
     function reqMarkSeen(ts) {
@@ -1355,6 +1395,7 @@
     // quella del coordinatore apre l'area coordinatore.
     function openAdminLoginModal() {
         closeMenu();
+        if(typeof isTester === 'function' && isTester()) { setTimeout(() => openCoordConsole(), 200); return; }   // 04/12/2026 (Mat): TESTER entra senza password
         document.getElementById('admin-pw-input').value = "";
         document.getElementById('admin-pw-error').innerText = "";
         const coordIn = typeof isCoordLoggedIn === 'function' && isCoordLoggedIn();

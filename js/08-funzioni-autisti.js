@@ -4,7 +4,7 @@
     // Tutto ciò che la prova scrive va in documenti "prova_…" (note, scherzi): le collezioni
     // dell'app in uso (note_giorni, prank_mode, gestionale_118, richieste_turni, app_sessions)
     // si leggono soltanto.
-    const AS_OPERATORI = ['PAZZAGLIA', 'BARBIERI', 'CENTRALE'];   // ricevono le nuove richieste
+    const AS_OPERATORI = ['BARBIERI', 'CENTRALE'];   // ricevono le nuove richieste (03/12: tolto PAZZAGLIA, Mat: le notifiche solo al coordinatore)
     function asMe() { return (userIdentity && userIdentity !== 'Ospite') ? String(userIdentity).toUpperCase() : ''; }
     function asDateKeyOfRow(r) { const row = finalData[r]; return row ? row[0].v + '-' + parseInt(row[1].v) : ''; }
     function asMonthName(mi) { return Object.keys(MONTH_MAP).find(k => MONTH_MAP[k] === mi) || ''; }
@@ -37,6 +37,7 @@
             });
             asNotes = items; asNotesLoaded = true; asRebuildNotes();
             if(doc.exists && !doc.data().migrated && Object.keys(items).length) asMigrateNotes(items);
+            if(!(doc.exists && doc.data().ngMigrated)) asMigrateNoteGiorni();
             asRefreshMarks();
             if(document.getElementById('as-notes-modal').classList.contains('open') && asNotesView && asNotesView.mode !== 'new') asRenderNotes();
         }, e => console.warn('Note non disponibili:', e));
@@ -44,11 +45,23 @@
     // Le note vecchie degli autisti ("Note e appuntamenti") passano una volta sola in "Note e chat"
     // (stesse note degli infermieri, campo noteCoordinatore di prefs). Id fissi "as_…": ripetere
     // non crea doppioni; alla fine il documento vecchio viene segnato migrated e non si rilegge più.
-    let asMigrating = false;
-    function asMigrateNotes(items) {
-        if(asMigrating || SERVER_MODE || !fbReady) return;
-        if(!opNotesReady || !drivers.length || !finalData.length) { setTimeout(() => asMigrateNotes(items), 3000); return; }
-        asMigrating = true;
+    // Dal 03/12/2026 anche le note della vecchia app ufficiale (collezione "note_giorni", che qui si
+    // legge soltanto) passano una volta sola in "Note e chat", con id fissi "ng_…" e segno ngMigrated.
+    const asMigrating = new Set();
+    function asMigrateNoteGiorni() {
+        if(asMigrating.has('ng_') || asMigrating.has('ng_get') || SERVER_MODE || !fbReady) return;
+        asMigrating.add('ng_get');
+        db.collection('note_giorni').get().then(q => {
+            const items = {}; q.forEach(d => { items[d.id] = d.data(); });
+            if(Object.keys(items).length) asMigrateNotes(items, 'ng_', 'ngMigrated');
+            else cfgRef('note').set({ ngMigrated: true, ngMigratedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+        }).catch(e => { console.warn('Note della vecchia app non leggibili:', e); asMigrating.delete('ng_get'); });
+    }
+    function asMigrateNotes(items, prefix, mark) {
+        prefix = prefix || 'as_'; mark = mark || 'migrated';
+        if(asMigrating.has(prefix) || SERVER_MODE || !fbReady) return;
+        if(!opNotesReady || !drivers.length || !finalData.length) { setTimeout(() => asMigrateNotes(items, prefix, mark), 3000); return; }
+        asMigrating.add(prefix);
         const out = {}, now = new Date().toISOString();
         const orig = n => { const d = noteDriverOf(n); return d ? d.originalName : String(n || '').toUpperCase(); };
         Object.keys(items).forEach(id => {
@@ -57,14 +70,14 @@
             if(!date && n.mese && n.giorno) { for(let r = 1; r < finalData.length; r++) { if(finalData[r][0].v === n.mese && parseInt(finalData[r][1].v) === parseInt(n.giorno)) { date = repRowDate(r) || ''; break; } } }
             const tos = n.destinatari === 'all' || !Array.isArray(n.destinatari) || !n.destinatari.length ? ['ALL'] : n.destinatari.map(orig);
             tos.forEach((to, k) => {
-                const nid = 'as_' + id + (tos.length > 1 ? '_' + k : '');
+                const nid = prefix + id + (tos.length > 1 ? '_' + k : '');
                 if(opNotes[nid]) return;
                 out[nid] = { author: orig(n.autoreNorm || n.autore || 'CENTRALE'), to, date, text: String(n.testo).slice(0, 500), pref: '', status: 'vista', createdAt: n.createdAt || now, updatedAt: now, push: false, fromOld: true };
             });
         });
-        const done = () => cfgRef('note').set({ migrated: true, migratedAt: now }, { merge: true });
+        const done = () => cfgRef('note').set({ [mark]: true, [mark + 'At']: now }, { merge: true });
         (Object.keys(out).length ? cfgRef('prefs').set({ [NOTE_FIELD]: out }, { merge: true }).then(done) : done())
-            .catch(e => { console.warn('Note vecchie non spostate:', e); asMigrating = false; });
+            .catch(e => { console.warn('Note vecchie non spostate:', e); asMigrating.delete(prefix); });
     }
     function asNoteTargets(key, d) { return (asNotesByDate[key] || []).filter(n => n.destinatari === 'all' || (Array.isArray(n.destinatari) && n.destinatari.some(x => asNorm(x) === asNorm(d.name)))); }
     function asOpenNotes(view) {
@@ -248,6 +261,8 @@
     }
     function asBuildTicker() {
         const bar = document.getElementById('as-ticker'); if(!bar) return;
+        // 03/12 (Mat): la striscia in alto è tolta, come negli infermieri. Chi è in turno oggi si vede in La mia pagina (meOggiHtml).
+        bar.style.display = 'none'; bar.innerHTML = ''; document.body.classList.remove('as-has-ticker'); return;
         const show = prefs.ticker !== false && !coordEditModeActive && finalData.length > 1;
         const t = new Date(); t.setHours(0, 0, 0, 0);
         const dd = show ? buildDaysIndex().find(x => x.date.getTime() === t.getTime()) : null;
@@ -266,6 +281,53 @@
         for(const h of tries) { bar.innerHTML = h; const f = bar.firstChild; f.classList.add('measure'); const fits = f.scrollWidth <= f.clientWidth + 1; f.classList.remove('measure'); if(fits) break; }
     }
 
+    // Chi è in turno in un giorno (0 = oggi, 1 = domani), con i nomi interi: card in La mia pagina (03/12, Mat)
+    function meOggiHtml(off) {
+        const t = new Date(); t.setHours(0, 0, 0, 0); t.setDate(t.getDate() + off);
+        const dd = finalData.length > 1 ? buildDaysIndex().find(x => x.date.getTime() === t.getTime()) : null;
+        const by = { M: [], P: [], N: [] }, me = (typeof userIdentity !== 'undefined' && userIdentity) ? String(userIdentity).toUpperCase() : '';
+        if(dd) drivers.filter(d => !d.hidden && !d.test).forEach(d => { const c = workCode(dd.rowIdx, d.idx), n = d.name.toUpperCase(); if(c === 'M' || c === 'm' || c === 'M+N') by.M.push(n); if(c === 'P' || c === 'p') by.P.push(n); if(c === 'N' || c === 'M+N') by.N.push(n); });
+        const cap = n => n.toLowerCase().replace(/(^|[\s'])\S/g, c => c.toUpperCase());
+        const rows = [['M', 'Mattina'], ['P', 'Pomeriggio'], ['N', 'Notte']].map(([k, l]) => `<div class="mo-row mo-${k}"><b>${l}</b><span>${by[k].length ? by[k].map(n => n === me ? `<em>${esc(cap(n))}</em>` : esc(cap(n))).join(', ') : '<i>nessuno</i>'}</span></div>`).join('');
+        const tab = (o, l) => `<button type="button" class="${o === off ? 'on' : ''}" onclick="event.stopPropagation();document.getElementById('me-oggi').innerHTML=meOggiHtml(${o})">${l}</button>`;
+        return `<h4><span class="material-icons-round">groups</span>In turno ${off ? 'domani' : 'oggi'}<span class="mo-tabs">${tab(0, 'Oggi')}${tab(1, 'Domani')}</span></h4>
+            <small class="mo-day">${t.toLocaleDateString('it-IT', { weekday:'long', day:'numeric', month:'long' })}</small>${dd ? rows : '<p class="mo-none">Turni di questo giorno non disponibili.</p>'}`;
+    }
+    window.meOggiHtml = meOggiHtml;
+    // ── Chi lavora in un giorno: si apre toccando la data nella colonna a sinistra (03/12/2026, Mat) ──
+    function dayStaffOpen(i) {
+        try { vibrate(); } catch(e) {}
+        const dd = buildDaysIndex().find(x => x.rowIdx === i); if(!dd) return;
+        dayStaffStyle();
+        let m = document.getElementById('dst-modal');
+        if(!m) {
+            m = document.createElement('div'); m.id = 'dst-modal'; m.setAttribute('role', 'dialog');
+            m.onclick = e => { if(e.target === m) dayStaffClose(); };
+            document.body.appendChild(m);
+            try { BACK_BUTTON_CLOSERS['dst-modal'] = dayStaffClose; new MutationObserver(syncModalHistoryState).observe(m, { attributes: true, attributeFilter: ['class'] }); } catch(e) {}
+        }
+        const by = { M: [], P: [], N: [] }, me = (typeof userIdentity !== 'undefined' && userIdentity) ? String(userIdentity).toUpperCase() : '';
+        drivers.filter(d => !d.hidden && !d.test).forEach(d => { const c = workCode(dd.rowIdx, d.idx), n = d.name.toUpperCase(); if(c === 'M' || c === 'm' || c === 'M+N') by.M.push(n); if(c === 'P' || c === 'p') by.P.push(n); if(c === 'N' || c === 'M+N') by.N.push(n); });
+        const cap = n => n.toLowerCase().replace(/(^|[\s'])\S/g, c => c.toUpperCase());
+        const rows = [['M', 'Mattina'], ['P', 'Pomeriggio'], ['N', 'Notte']].map(([k, l]) => `<div class="mo-row mo-${k}"><b>${l}</b><span>${by[k].length ? by[k].map(n => n === me ? `<em>${esc(cap(n))}</em>` : esc(cap(n))).join(', ') : '<i>nessuno</i>'}</span></div>`).join('');
+        const evs = (typeof noteEventsOn === 'function' ? noteEventsOn(ymd(dd.date)) : []).map(n => `<div class="dst-ev" style="--ev:${NOTE_EV_COLORS[n.hl]}"><span class="material-icons-round">celebration</span><span><b>${esc(n.text || '')}</b><small>${esc(noteName(n))}</small></span></div>`).join('');   // 04/12: eventi per tutti
+        m.innerHTML = `<div class="dst-box me-card me-oggi" onclick="event.stopPropagation()"><h4><span class="material-icons-round">groups</span>In turno<button type="button" class="dst-x" onclick="dayStaffClose()" aria-label="Chiudi"><span class="material-icons-round">close</span></button></h4>
+            <small class="mo-day">${esc(dd.date.toLocaleDateString('it-IT', { weekday:'long', day:'numeric', month:'long' }))}</small>${evs}${rows}</div>`;
+        m.style.display = 'flex'; setTimeout(() => m.classList.add('open'), 10);
+    }
+    function dayStaffClose() { const m = document.getElementById('dst-modal'); if(!m) return; m.classList.remove('open'); setTimeout(() => { if(!m.classList.contains('open')) m.style.display = 'none'; }, 200); }
+    function dayStaffStyle() {
+        if(document.getElementById('dst-style')) return;
+        const st = document.createElement('style'); st.id = 'dst-style';
+        st.textContent = `#dst-modal { display:none; position:fixed; inset:0; z-index:6500; background:rgba(8,13,24,.45); align-items:center; justify-content:center; padding:16px; opacity:0; transition:opacity .2s; }
+#dst-modal.open { opacity:1; }
+#dst-modal .dst-box { width:min(420px,100%); margin:0; padding:16px 18px; border-radius:18px; background:var(--bg-card); color:var(--text-main); box-shadow:0 24px 60px -20px rgba(15,23,42,.6); font-family:'Plus Jakarta Sans',sans-serif; }
+#dst-modal h4 { display:flex; align-items:center; gap:8px; margin:0 0 6px; font-size:16px; }
+#dst-modal .dst-x { margin-left:auto; border:none; background:none; color:var(--text-sec); cursor:pointer; display:flex; padding:4px; }
+.td-date { cursor:pointer; }`;
+        document.head.appendChild(st);
+    }
+    window.dayStaffOpen = dayStaffOpen; window.dayStaffClose = dayStaffClose;
     let asTickerRz = null;
     window.addEventListener('resize', () => { clearTimeout(asTickerRz); asTickerRz = setTimeout(() => { try { if(document.body.classList.contains('as-has-ticker')) asBuildTicker(); } catch(e) {} }, 200); });
 
@@ -371,7 +433,7 @@
                 const seenKey = 'req_inserted_' + id; try { if(localStorage.getItem(seenKey)) return; localStorage.setItem(seenKey, '1'); } catch(e) {}
                 const tipo = (RICHIESTE_TYPE_LABELS && RICHIESTE_TYPE_LABELS[r.type]) || String(r.type || 'Richiesta').replace(/_/g, ' ');
                 const dal = r.dateFrom ? new Date(r.dateFrom).toLocaleDateString('it-IT') : '', al = r.dateTo ? new Date(r.dateTo).toLocaleDateString('it-IT') : dal;
-                notifHistory.unshift({ id: 'ins_' + id, ts: Date.now(), kind: 'richiesta', title: 'Richiesta inserita nei turni', detail: `${tipo}${dal ? ': dal ' + dal + ' al ' + al : ''}`, text: `<b>Richiesta inserita</b> — ${esc(tipo)}`, read: false, archived: false, date: new Date().toLocaleString(), type: 'turno' });
+                notifHistory.unshift({ owner: prefOwner(), id: 'ins_' + id, ts: Date.now(), kind: 'esito_ok', title: 'Richiesta inserita nei turni', detail: `${tipo}${dal ? ': dal ' + dal + ' al ' + al : ''}`, text: `<b>Richiesta inserita</b> — ${esc(tipo)}`, read: false, archived: false, date: new Date().toLocaleString(), type: 'turno' });
                 saveNotifications(); updateBadge();
                 showChangeAlert([`<b>✅ Richiesta inserita nei turni</b><br><span style="font-size:0.85rem;color:var(--text-sec)">${esc(tipo)}${dal ? ' · dal ' + dal + ' al ' + al : ''}</span>`]);
             });
@@ -1016,7 +1078,6 @@
     let coordOpTool = null;
     // Strumenti della faccia Assenze che chiedono qualcosa (prima stavano nella finestra della casella)
     const WHEEL_CELL_TOOLS = [
-        { id: 'perm', short: 'ORE PERM', icon: 'schedule',     label: 'Permesso a ore (legge o sindacale)', hint: 'tocca la casella: chiede le ore', fill: '#b45309' },
         { id: 'man',  short: 'ORE MANO', icon: 'edit',         label: 'Ore a mano',                         hint: 'tocca la casella: scrivi le ore del giorno', fill: '#0e7490' }
     ];
     let coordCellTool = null;
@@ -1107,7 +1168,19 @@
                 <div class="ab3-bar"><i class="done" style="width:${(done / max * 100).toFixed(1)}%"></i><i class="plan" style="width:${(Math.max(0, used - done) / max * 100).toFixed(1)}%"></i></div>
                 <em>restano ${absFmtQ(left, unit)} su ${absFmtQ(max, unit)} · ${absFmtQ(Math.round(done * 100) / 100, unit)} già fatti</em></div>`; };
         const kc = (k, label, n, sub) => `<div class="ab-kpi2" style="--pc:${typeColor(k)}"><small>${label}</small><b>${n}<span> ${sub}</span></b><em>${year ? 'nell’anno' : 'in ' + MONTH_NAMES_IT[absMonth]}</em></div>`;
-        document.getElementById('ab-kpis').innerHTML = (Q.length ? kq('co', 'Ferie (C.O.)', '') + kq('sp', 'Permessi straordinari', '') + kq('pl', 'Permesso legge', 'h') : '')
+        // revisione 2/12: chi non è coordinatore vede in cima le SUE cifre; i totali sotto sono della squadra
+        const meRow = !isCoordLoggedIn() && rows.find(r => r.isMe), meQ = meRow ? absQuota(year ? meRow : absCountFor(meRow.d, buildDaysIndex())) : null;
+        const mineHtml = meQ ? `<div class="ab-mine" onclick="absOpenDetail(${meRow.d.idx})" role="button"><div class="ab-mine-h"><b>Le tue assenze ${SHIFT_YEAR}</b><span class="material-icons-round">chevron_right</span></div>
+            <div class="ab-mine-g">${['co', 'sp', 'pn', 'pl'].map(k => { const q = meQ[k], left = Math.round((q.max - q.used) * 100) / 100;
+                return `<div style="--pc:${typeColor(q.k)}"><small>${q.label}</small><b>${absFmtQ(q.used, q.unit)} / ${q.max}${q.unit}</b><em class="${left < 0 ? 'over' : ''}">${left < 0 ? 'oltre di ' + absFmtQ(-left, q.unit) : 'restano ' + absFmtQ(left, q.unit)}</em></div>`; }).join('')}</div></div>
+            ` : '';
+        // 04/12/2026 (Mat): in cima solo le TUE cifre, "Tutta la squadra" va in fondo, sotto la tabella
+        const kpEl = document.getElementById('ab-kpis'), gridEl = document.getElementById('ab-grid');
+        let mineBox = document.getElementById('ab-mine-box');
+        if(!mineBox) { mineBox = document.createElement('div'); mineBox.id = 'ab-mine-box'; gridEl.parentNode.insertBefore(mineBox, gridEl); }
+        if(gridEl.nextElementSibling !== kpEl) gridEl.parentNode.insertBefore(kpEl, gridEl.nextSibling);
+        mineBox.innerHTML = mineHtml; mineBox.style.display = mineHtml ? '' : 'none';
+        kpEl.innerHTML = '<div class="ab-team-lbl">Tutta la squadra</div>' + (Q.length ? kq('co', 'Ferie (C.O.)', '') + kq('sp', 'Permessi straordinari', '') + kq('pl', 'Permesso legge', 'h') : '')
             + kc('m', 'Malattia', sum('m'), 'giorni') + kc('r', 'Recuperi', sum('r'), 'giorni')
             + `<div class="ab-kpi2 today"><small>Assenti oggi</small><b>${absentToday.length}<span> ${absentToday.length === 1 ? 'persona' : 'persone'}</span></b><em>${esc(absentToday.slice(0, 4).join(', ') || 'nessuno')}${absentToday.length > 4 ? '…' : ''}</em></div>`;
         const otherKeys = ABS_OTHER, otherShown = rows.some(r => otherKeys.some(k => r.counts[k])), psShown = rows.some(r => r.hours.ps > 0);
@@ -1128,7 +1201,7 @@
         });
         document.getElementById('ab-grid').innerHTML = xgHtml('ab2', headL, head, body, year ? 860 + (psShown ? 70 : 0) + (otherShown ? 60 : 0) : 640);
         const note = document.querySelector('#ab-view-grid .hg-note');
-        if(note) note.innerHTML = `${year ? '<span class="ab-leg"><i class="done"></i>già fatti fino a oggi</span><span class="ab-leg"><i class="plan"></i>in programma</span><span class="ab-leg"><i class="free"></i>restano</span><br>' : ''}Ogni anno: ${ABS_ALLOW.co} giorni di congedo ordinario, ${ABS_ALLOW.sp} permessi straordinari, ${ABS_ALLOW.pn} permessi notte (un permesso notte usa anche un permesso straordinario) e ${PERM_HOURLY.pl.max} ore di permesso legge; chi ne ha meno (es. i nuovi assunti) ha le sue spettanze in Area coordinatore › Operatori. Le assenze che cadono su un riposo non contano. Le assenze dei turnisti seguono il ciclo del turno come nel file Excel: dopo il turno del giorno prima si continua con pomeriggio, mattina, notte, smonto e riposo (il riposo vale 0 ore e non scala). Tocca un nome per il dettaglio.`;
+        if(note) note.innerHTML = `${year ? '<span class="ab-leg"><i class="done"></i>già fatti fino a oggi</span><span class="ab-leg"><i class="plan"></i>in programma</span><span class="ab-leg"><i class="free"></i>restano</span><br>' : ''}Ogni anno: ${ABS_ALLOW.co} giorni di congedo ordinario, ${ABS_ALLOW.sp} permessi straordinari, ${ABS_ALLOW.pn} permessi notte (un permesso notte usa anche un permesso straordinario) e ${PERM_HOURLY.pl.max} ore di permesso legge; chi ne ha meno (es. i nuovi assunti) ha le sue spettanze in Area coordinatore › Operatori. Le assenze che cadono su un riposo non contano. Il C.O. dei turnisti segue il ciclo del turno: il 1° giorno di ferie di fila vale un pomeriggio, poi mattina, notte, smonto e il 5° è riposo (non scala). Tocca un nome per il dettaglio.`;
     }
     // dettaglio della persona: contatori con fatti/in programma/restano e grafico mese per mese
     function renderAbsDetail() {
@@ -1145,8 +1218,14 @@
             return `<div class="abd-c2" onclick="absToggle('${q.k}')">${ring(q)}<div class="abd-c2-t"><small>${q.label}</small><b>${absFmtQ(q.used, q.unit)} / ${q.max}${q.unit}</b>
                 <span class="abd-c2-s"><i class="done"></i>${absFmtQ(q.done, q.unit)} ${q.done === 1 && !q.unit ? 'fatto' : 'fatti'} <i class="plan"></i>${absFmtQ(plan, q.unit)} in programma</span>
                 <em class="${left < 0 ? 'over' : 'ok'}">${left < 0 ? 'oltre di ' + absFmtQ(-left, q.unit) : 'restano ' + absFmtQ(left, q.unit)}</em>${note ? `<small class="abd-c2-n">${note}</small>` : ''}</div></div>`; };
+        // revisione 2/12: le assenze messe su un riposo (del ciclo P M N SM R o una R scritta) non contano: lo si dice
+        const offDays = [];
+        buildDaysIndex().forEach(dd => { const cell = finalData[dd.rowIdx][d.idx] || {}, sb = String(cell.subV || '').trim().toLowerCase();
+            if(SPECIAL_SUBCODES[sb] === undefined || PERM_HOURLY[sb]) return;
+            if(!(r.dates[sb] || []).some(x => +x === +dd.date)) offDays.push(dd.date.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' }) + ' (' + ((ABS_TYPES[sb] || {}).short || sb) + ')'); });
+        const offHtml = offDays.length ? `<div class="abd-off"><span class="material-icons-round">info</span><div><b>${offDays.length} ${offDays.length === 1 ? 'giorno non conta' : 'giorni non contano'}</b> perché l’assenza cade su un giorno di riposo (nel giro P, M, N, smonto, riposo ogni 5 giorni uno è riposo): ${esc(offDays.slice(0, 12).join(', '))}${offDays.length > 12 ? '…' : ''}.</div></div>` : '';
         const counters = det.querySelector('.abd-counters');
-        if(counters) counters.outerHTML = `<div class="abd-counters2">${card(Q.co, r.nextF ? `di cui ${r.nextF} ${r.nextF === 1 ? 'giorno' : 'giorni'} nel ${SHIFT_YEAR + 1}` : '')}${card(Q.sp, (r.counts.pn || 0) ? `di cui ${r.counts.pn} per permessi notte` : '')}${card(Q.pn)}${card(Q.pl)}</div>${absMonthChart(r)}`;
+        if(counters) counters.outerHTML = `<div class="abd-counters2">${card(Q.co, r.nextF ? `di cui ${r.nextF} ${r.nextF === 1 ? 'giorno' : 'giorni'} nel ${SHIFT_YEAR + 1}` : '')}${card(Q.sp, (r.counts.pn || 0) ? `di cui ${r.counts.pn} per permessi notte` : '')}${card(Q.pn)}${card(Q.pl)}</div>${offHtml}${absMonthChart(r)}`;
     }
     // grafico mese per mese: colonne impilate per tipo di assenza
     function absMonthChart(r) {

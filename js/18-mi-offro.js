@@ -77,7 +77,7 @@ function listenOfferte() {
     if(!fbReady || SERVER_MODE || listenOfferte.on) return; listenOfferte.on = true;
     moRef().onSnapshot(doc => {
         const x = doc.exists ? (doc.data() || {}) : {}, obj = v => (v && typeof v === 'object') ? v : {};
-        moData = { off: obj(x.off), cerca: obj(x.cerca), asg: obj(x.asg), cnt: obj(x.cnt), lib: obj(x.lib) };
+        moData = { off: obj(x.off), cerca: obj(x.cerca), asg: obj(x.asg), cnt: obj(x.cnt), lib: obj(x.lib), vol: obj(x.vol) };
         moReady = true; moAnnounce(); moAfterChange();
     }, err => console.error('Errore ascolto offerte:', err));
 }
@@ -88,6 +88,7 @@ function moWrite(patch) {
     catch(e) { console.error(e); ccToast('Non salvato: ' + e.message, true); return false; }
 }
 function moAfterChange() {
+    try { if(typeof mobIsOpen === 'function' && mobIsOpen()) mobRender(); } catch(e) {}
     moNavCount();
     if(document.getElementById('me-tabs-wrap') && meTab === 'rep' && document.getElementById('me-modal')?.classList.contains('open')) meRefreshTabs();
     if(typeof ccSection !== 'undefined' && ccSection === 'offerte') ccRefreshIfOpen();
@@ -112,6 +113,10 @@ function moAnnounce() {
         const id = 'a|' + k + '|' + a.at; if(seen[id]) return; seen[id] = 1; if(!isNew(a.at)) return;
         if(a.to === me && a.by !== me) { const t = 'Reperibilità assegnata a te', dt = `${moSlotLabel(k, true)}${a.by === 'COORD' ? ' (dal coordinatore)' : ''}`; moNotif(t, dt); msgs.push('📞 ' + t + ': ' + dt); }
         else if(a.from === me && a.to !== me) { const t = `${repDisplayName(a.to)} si è preso la tua reperibilità`, dt = `${moSlotLabel(k, true)}. È già nei turni.`; moNotif(t, dt); msgs.push('🤝 ' + t + ': ' + moSlotLabel(k)); } });
+    // 03/12: qualcuno si offre per coprire una mia fascia (calendario reperibilità)
+    Object.keys(moData.vol || {}).forEach(k => { if(!moAlive(k) || moWhoHas(k) !== me) return; const v = moData.vol[k] || {};
+        Object.keys(v).forEach(n => { if(n === me || !v[n]) return; const id = 'v|' + k + '|' + n + '|' + v[n]; if(seen[id]) return; seen[id] = 1; if(!isNew(v[n])) return;
+            const t = `${repDisplayName(n)} si offre per coprire la tua reperibilità`, dt = `${moSlotLabel(k, true)}. Dal Calendario reperibilità puoi dargliela.`; moNotif(t, dt); msgs.push('🙋 ' + t); }); });
     // fasce messe in donazione: un avviso per collega con tutte le sue fasce nuove
     const byGiver = {};
     moCercaKeys().forEach(k => { const c = moData.cerca[k]; if(!c || c.by === me) return;
@@ -159,9 +164,10 @@ function moTake(k) {
 function moDrop(k) { vibrate(); if(moSetOffers([], [k])) { ccToast('Ritirata.'); moAfterChange(); } }
 
 // il titolare segna (o toglie) le sue fasce per cui cerca un sostituto
-function moCercaToggle(k) {
+async function moCercaToggle(k) {
     vibrate();
     const me = moMe(); if(!me) return;
+    if(!moData.cerca[k] && !(await ccConfirm('Cedi questa fascia?', `${moSlotLabel(k, true)}. Tutti i colleghi ricevono un avviso. Il primo che se la prende la trova inserita in automatico nei suoi turni e a te arriva un avviso e un messaggio in Chat.`, 'Cedo'))) return;
     const del = firebase.firestore.FieldValue.delete(), on = !!moData.cerca[k], who = moWhoHas(k);
     if(on) { delete moData.cerca[k]; moWrite({ cerca: { [k]: del } }); ccToast('Cessione annullata.'); }
     else { moData.cerca[k] = { by: me, at: new Date().toISOString() }; moWrite({ cerca: { [k]: moData.cerca[k] } }); ccToast('Messa in donazione: a tutti i colleghi arriva un avviso.'); }
@@ -189,8 +195,8 @@ function moLibToggle(k) {
 }
 // riga "Libero: X" sotto un giorno delle mie fasce (CEDI)
 function moFreeLine(keys) {
-    const f = keys.map(k => [k, moLibBy(k)]).filter(([, n]) => n);
-    return f.length ? `<div class="mo-free"><span class="material-icons-round">event_available</span>${f.map(([k, n]) => `${REP_SLOTS[moSplit(k)[1]].label} libero <b>${esc(repDisplayName(n))}</b>`).join(' · ')}</div>` : '';
+    const f = keys.map(k => [k, moVols(k).map(repDisplayName).join(', ')]).filter(([, n]) => n);
+    return f.length ? `<div class="mo-free"><span class="material-icons-round">event_available</span>${f.map(([k, n]) => `${REP_SLOTS[moSplit(k)[1]].label}: si offre <b>${esc(n)}</b>`).join(' · ')}</div>` : '';
 }
 // DISPONIBILITÀ: le fasce dei colleghi nei prossimi giorni, tocco quelle in cui sono libero
 function moLibHtml(d) {
@@ -216,7 +222,7 @@ function moLibHtml(d) {
 // 29/11/2026 (Mat): tutto nella scheda Reperibilità, il più compatto possibile: una riga di
 // riepilogo, i due tasti CEDI / DISPONIBILITÀ e sotto l'elenco stretto di quello scelto.
 let moMode = null, moAll = false;
-meRepHtml = function(d) { return moRepTabHtml(d); };
+meRepHtml = function(d) { return moCalBtnHtml(d); };   // 03/12 (Mat): niente più Cedi/Disponibilità, tutto nel calendario
 function moDoneIn(orig, month) {   // fasce coperte al posto del titolare nel mese ("YYYY-MM")
     const R = repData(); let n = 0;
     Object.keys(R.days).forEach(date => { if(date.slice(0, 7) !== month) return;
@@ -254,7 +260,6 @@ function moRepTabHtml(d) {
         const keys = moAvailable(d);
         list = keys.length ? keys.map(k => { const w = moWhoHas(k), why = moBlock(d, ...moSplit(k)), mine = false;
             return `<div class="mo-line ${why && !mine ? 'no' : ''}"><span class="mo-dl">${esc(moDayShort(moSplit(k)[0]))}</span><span class="mo-fx"><b>${REP_SLOTS[moSplit(k)[1]].label}</b> <small>${w ? esc(repDisplayName(w)) : 'scoperta'}${mine ? ' · aspetti la conferma' : ''}</small></span>${mine ? `<button class="mo-btn ghost" onclick="moDrop('${k}')">Ritira</button>` : why ? `<span class="mo-no">${esc(why)}</span>` : `<button class="mo-btn ok" onclick="moTake('${k}')">Accetto</button>`}</div>`; }).join('') : '<p class="mo-empty">Nessun collega sta cedendo una reperibilità.</p>';
-        list += moLibHtml(d);
     }
     return `<div class="mo-tab-wrap">
         <div class="mo-kline"><b>${repHours(repMin)} h</b> a ${esc(MONTH_NAMES_IT[mi])}${next ? ` · prossima <b>${esc(moDayShort(moSplit(next)[0]))}</b>` : ''}</div>
@@ -264,6 +269,187 @@ function moRepTabHtml(d) {
 }
 function moDayShort(date) { return repDateObj(date).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' }); }
 function moSetMode(m) { vibrate(); moMode = m; meRefreshTabs(); }
+// ═══ CALENDARIO DELLE REPERIBILITÀ (03/12/2026, richiesta di Mat) ═══════════
+// Un calendario unico per tutti gli operatori di questa app: per ogni giorno le 4 fasce, chi è
+// reperibile, le fasce che il reperibile cede (rosso) e chi si offre per coprirle (verde).
+// Tocco su una fascia: se è mia la cedo (o la do subito a chi si offre); se è di un collega mi
+// offro per coprirla, o me la prendo subito se è ceduta. Chi è reperibile vede così in quali
+// fasce ci sono dei volontari. Volontari nel doc offerte, campo vol (più persone per fascia):
+//   vol: { "AAAA-MM-GG_s": { NOME: ISO } }   si puliscono da soli quando la fascia è passata.
+const MOB_DAYS = 35;
+let mobSel = null;
+function moVols(k) {
+    if(!moAlive(k)) return [];
+    const v = (moData.vol || {})[k] || {}, out = Object.keys(v).filter(n => v[n]), lb = moLibBy(k);
+    if(lb && !out.includes(lb)) out.push(lb);
+    return out.sort((a, b) => String(v[a] || '').localeCompare(String(v[b] || ''))).slice(0, 1);   // 03/12 (Mat): un solo volontario per fascia, vale il primo
+}
+async function moVolToggle(k) {
+    vibrate();
+    const d = myCalDriver(); if(!d) { ccToast('Scegli prima chi sei.', true); return; }
+    const me = d.originalName, del = firebase.firestore.FieldValue.delete(), on = moVols(k).includes(me);
+    if(!on) { const why = moBlock(d, ...moSplit(k)); if(why) { ccToast(`Non puoi: ${why}.`, true); return; }
+        const oth = moVols(k)[0]; if(oth) { ccToast(`Per questa fascia si è già offerto ${repDisplayName(oth)}.`, true); return; } }
+    const holder = moWhoHas(k), hn = holder ? repDisplayName(holder) : 'il reperibile';
+    if(!(await ccConfirm(on ? 'Ritiri la disponibilità?' : 'Ti offri per questa fascia?', on ? `${moSlotLabel(k, true)}. ${hn} riceve un messaggio in Chat.` : `${moSlotLabel(k, true)}, reperibile ${hn}. ${hn} riceve un messaggio in Chat. Se decide di dartela, viene inserita in automatico nei tuoi turni e ti arriva un avviso e un messaggio.`, on ? 'Ritiro' : 'Mi offro'))) return;
+    moData.vol = moData.vol || {};
+    const patch = {};
+    Object.keys(moData.vol).forEach(x => { if(!moAlive(x)) { patch[x] = del; delete moData.vol[x]; } });   // le fasce passate si tolgono da sole
+    if(on) {
+        patch[k] = { [me]: del };
+        if(moData.vol[k]) { moData.vol[k] = Object.assign({}, moData.vol[k]); delete moData.vol[k][me]; }
+        if(moLibBy(k) === me) { delete moData.lib[k]; moWrite({ lib: { [k]: del } }); }
+        ccToast('Disponibilità ritirata.');
+    } else {
+        const now = new Date().toISOString(); patch[k] = { [me]: now };
+        moData.vol[k] = Object.assign({}, moData.vol[k], { [me]: now });
+        ccToast('Segnato: i colleghi vedono che ti offri per questa fascia.');
+    }
+    if(moWrite({ vol: patch }) && holder && holder !== me) moChatThanks(holder, k, on ? 'unvol' : 'vol');
+    moAfterChange();
+}
+function mobIsOpen() { const m = document.getElementById('mob-modal'); return !!m && m.classList.contains('open'); }
+function openRepCal() {
+    try { closeMenu(); } catch(e) {}
+    vibrate(); mobStyle();
+    let m = document.getElementById('mob-modal');
+    if(!m) {
+        m = document.createElement('div'); m.id = 'mob-modal'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Calendario reperibilità');
+        m.onclick = e => { if(e.target === m) closeRepCal(); };
+        m.innerHTML = '<div class="mob-box" onclick="event.stopPropagation()"><div id="mob-body"></div></div>';
+        document.body.appendChild(m);
+        try {
+            BACK_BUTTON_CLOSERS['mob-modal'] = () => { if(mobSel) { mobSel = null; mobRender(); setTimeout(syncModalHistoryState, 0); } else closeRepCal(); };
+            new MutationObserver(syncModalHistoryState).observe(m, { attributes: true, attributeFilter: ['class'] });
+        } catch(e) {}
+    }
+    mobSel = null; mobRender();
+    m.style.display = 'flex'; setTimeout(() => m.classList.add('open'), 10);
+    setTimeout(() => { const t = document.querySelector('#mob-body .mob-scroll'); if(t) t.scrollTop = 0; }, 20);
+}
+function closeRepCal() {
+    const m = document.getElementById('mob-modal'); if(!m) return;
+    m.classList.remove('open'); setTimeout(() => { if(!m.classList.contains('open')) m.style.display = 'none'; }, 250);
+    mobSel = null;
+}
+function mobCap(n) { return String(n || '').toLowerCase().replace(/(^|[\s'])\S/g, c => c.toUpperCase()); }   // ROSSI MARIO → Rossi Mario (sta meglio nelle caselle)
+function mobPick(k) { vibrate(); mobSel = k && mobSel !== k ? k : null; mobRender(); }
+function mobGive(k, i) { const d = myCalDriver(); if(!d) return; const n = moVols(k).filter(x => x !== d.originalName)[i]; if(n) moAccept(k, n); }
+function mobRender() {
+    const b = document.getElementById('mob-body'); if(!b) return;
+    const keepTop = (document.querySelector('#mob-body .mob-scroll') || {}).scrollTop || 0;
+    const d = myCalDriver(), me = d ? d.originalName : '', R = repData(), t = new Date(); t.setHours(0, 0, 0, 0);
+    let rows = '', prevM = '', nCed = 0, nVol = 0;
+    for(let i = 0; i < MOB_DAYS; i++) {
+        const x = new Date(t); x.setDate(t.getDate() + i); const date = ymd(x), mk = date.slice(0, 7);
+        if(mk !== prevM) { prevM = mk; rows += `<tr class="mob-m"><td colspan="5">${esc(x.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' }))}</td></tr>`; }
+        const cells = [0, 1, 2, 3].map(s => {
+            const k = moKey(date, s); if(!moAlive(k)) return '<td class="mob-c past"></td>';
+            const who = ((R.days[date] || [])[s]) || '', ced = !!moData.cerca[k], vols = moVols(k), mine = !!who && who === me, iv = vols.includes(me);
+            if(ced) nCed++; if(vols.length) nVol++;
+            const cls = ['mob-c', mine ? 'mine' : '', ced ? 'ced' : '', vols.length ? 'vol' : '', iv ? 'iv' : '', mobSel === k ? 'sel' : ''].join(' ');
+            return `<td class="${cls}" onclick="mobPick('${k}')"><span class="mob-w">${who ? esc(mobCap(repDisplayName(who))) : '<i>nessuno</i>'}</span>${ced ? '<em class="mob-ced">cede</em>' : ''}${vols.length ? `<em class="mob-vol">${iv ? 'ti offri tu' : 'si offre ' + esc(mobCap(repDisplayName(vols[0])))}</em>` : ''}</td>`;
+        }).join('');
+        rows += `<tr class="${repIsFestive(date) ? 'mob-fest' : ''} ${i === 0 ? 'mob-today' : ''}"><th class="mob-d"><b>${x.getDate()}</b><small>${esc(x.toLocaleDateString('it-IT', { weekday: 'short' }))}</small></th>${cells}</tr>`;
+    }
+    const head = `<div class="ch-head mob-head"><span class="ch-hic"><span class="material-icons-round">calendar_month</span></span><div class="ch-ht"><b>Calendario reperibilità</b><small>${nCed} ${nCed === 1 ? 'fascia ceduta' : 'fasce cedute'} · ${nVol} con volontari</small></div><button class="ch-ib" onclick="closeRepCal()" aria-label="Chiudi"><span class="material-icons-round">close</span></button></div>`;
+    const legend = `<div class="mob-leg"><span><i class="lg mine"></i>tua</span><span><i class="lg ced"></i>ceduta</span><span><i class="lg vol"></i>c'è un volontario</span><span class="mob-tip">Tocca una fascia</span></div>`;
+    const table = `<table class="mob-t"><thead><tr><th></th>${[0, 1, 2, 3].map(s => `<th>${esc(REP_SLOTS[s].label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+    b.innerHTML = head + legend + `<div class="mob-scroll">${table}</div>` + (mobSel ? mobSheet(mobSel, d) : '');
+    const sc = document.querySelector('#mob-body .mob-scroll'); if(sc) sc.scrollTop = keepTop;
+}
+function mobSheet(k, d) {
+    const [date, s] = moSplit(k), R = repData(), who = ((R.days[date] || [])[s]) || '', me = d ? d.originalName : '', ced = !!moData.cerca[k], vols = moVols(k);
+    let acts = '', hint = '';
+    if(!d) acts = '<p class="mob-no">Scegli prima chi sei.</p>';
+    else if(who === me) {
+        hint = vols.length ? `${esc(repDisplayName(vols[0]))} è disponibile a coprirla: con un tocco gliela dai e passa subito nei suoi turni.` : ced ? 'È in cessione: il primo collega che la prende la trova subito nei suoi turni.' : 'Se la cedi, tutti i colleghi ricevono un avviso.';
+        acts += vols.filter(n => n !== me).map((n, i) => `<button class="mob-btn ok" onclick="mobGive('${k}',${i})">La do a ${esc(repDisplayName(n))}</button>`).join('');
+        acts += `<button class="mob-btn ${ced ? 'ghost' : 'red'}" onclick="moCercaToggle('${k}')">${ced ? 'Non la cedo più' : 'Cedo questa fascia'}</button>`;
+    } else {
+        const why = moBlock(d, date, s, R), iv = vols.includes(me);
+        // 03/12 (Mat): ceduta → si prende subito; non ceduta → ci si offre e decide il reperibile
+        if(why) acts += `<p class="mob-no">Non puoi: ${esc(why)}.</p>`;
+        else if(ced) { hint = 'Il reperibile la cede: se la prendi entra subito nei tuoi turni.'; acts += `<button class="mob-btn ok" onclick="moTake('${k}')">Me la prendo io</button>`; }
+        else if(iv) { hint = 'Ti sei offerto: il reperibile può dartela con un tocco. Finché non lo fa resta sua.'; acts += `<button class="mob-btn ghost" onclick="moVolToggle('${k}')">Ritiro la disponibilità</button>`; }
+        else if(vols.length) hint = `Si è già offerto ${esc(repDisplayName(vols[0]))}.`;
+        else { hint = 'Non è ceduta: offrendoti il reperibile vede che sei disponibile e, se vuole, te la dà con un tocco.'; acts += `<button class="mob-btn vol" onclick="moVolToggle('${k}')">Mi offro per coprirla</button>`; }
+    }
+    return `<div class="mob-sheet"><div class="mob-sh-h"><b>${esc(repDateLabel(date, true))}, ${esc(REP_SLOTS[s].long)}</b><button class="ch-ib" onclick="mobPick(null)" aria-label="Chiudi"><span class="material-icons-round">close</span></button></div>
+        <p>Reperibile: <b>${who ? esc(repDisplayName(who)) : 'nessuno'}</b>${ced ? ' · <span class="mob-red">la cede</span>' : ''}</p>
+        <p>${vols.length ? 'Volontario: <b>' + esc(repDisplayName(vols[0])) + '</b>' : 'Nessun volontario per ora.'}</p>${hint ? `<p class="mob-hint">${hint}</p>` : ''}
+        <div class="mob-acts">${acts}</div></div>`;
+}
+// tasto in La mia pagina (scheda Reperibilità)
+function moCalBtnHtml(d) {   // 03/12 (Mat): in La mia pagina solo questo tasto, con il riepilogo
+    try { mobStyle(); } catch(e) {}   // la grafica serve subito, non solo quando si apre il calendario
+    const me = d ? d.originalName : '', mine = me ? moMySlots(me) : [], ced = mine.filter(k => moData.cerca[k]).length;
+    const off = me ? Object.keys(moData.vol || {}).filter(k => moAlive(k) && moVols(k).includes(me)).length : 0, next = mine[0];
+    const chips = [`<span>${next ? 'Prossima: ' + esc(moDayShort(moSplit(next)[0])) + ', ' + esc(REP_SLOTS[moSplit(next)[1]].label) : 'Nessuna reperibilità in programma'}</span>`,
+        ced ? `<span class="red">${ced} ${ced === 1 ? 'fascia ceduta' : 'fasce cedute'}</span>` : '', off ? `<span class="green">Ti offri per ${off} ${off === 1 ? 'fascia' : 'fasce'}</span>` : ''].join('');
+    return `<button class="mob-open" onclick="closeMyPage();setTimeout(openRepCal,260)"><span class="mob-oi"><span class="material-icons-round">calendar_month</span></span><span class="mob-ot"><b>Le mie reperibilità</b><small>Cedi le tue fasce o offriti per quelle dei colleghi</small></span><span class="material-icons-round mob-oc">chevron_right</span><span class="mob-ostats">${chips}</span></button>`;
+}
+function mobStyle() {
+    if(document.getElementById('mob-style')) return;
+    const st = document.createElement('style'); st.id = 'mob-style';
+    st.textContent = `
+#mob-modal { display:none; position:fixed; inset:0; z-index:6400; background:rgba(8,13,24,.55); align-items:flex-end; justify-content:center; opacity:0; transition:opacity .25s; }
+#mob-modal.open { opacity:1; }
+#mob-modal .mob-box { position:relative; width:min(760px,100%); height:min(94vh,900px); display:flex; flex-direction:column; background:var(--bg-card); color:var(--text-main); border-radius:18px 18px 0 0; overflow:hidden; box-shadow:0 24px 60px -20px rgba(15,23,42,.6); padding-bottom:env(safe-area-inset-bottom,0px); font-family:'Plus Jakarta Sans',sans-serif; }
+#mob-body { display:flex; flex-direction:column; height:100%; min-height:0; }
+@media (min-width:640px) { #mob-modal { align-items:center; padding:14px; } #mob-modal .mob-box { border-radius:18px; } }
+.mob-head { display:flex; align-items:center; gap:10px; padding:12px 14px; border-bottom:1px solid var(--border); }
+.mob-head .ch-ht { flex:1; display:flex; flex-direction:column; } .mob-head small { color:var(--text-sec); font-weight:600; font-size:12px; }
+.mob-head .ch-ib { border:none; background:none; color:var(--text-sec); cursor:pointer; padding:6px; border-radius:50%; display:flex; }
+.mob-head .ch-hic { display:flex; color:#2563eb; }
+.mob-leg { display:flex; flex-wrap:wrap; gap:6px 12px; padding:8px 14px; font-size:12px; font-weight:700; color:var(--text-sec); border-bottom:1px solid var(--border); }
+.mob-leg span { display:flex; align-items:center; gap:5px; } .mob-leg .mob-tip { margin-left:auto; font-weight:600; }
+.mob-leg .lg { width:14px; height:14px; border-radius:4px; display:inline-block; }
+.lg.mine { box-shadow:inset 0 0 0 2px #2563eb; } .lg.ced { background:#fee2e2; box-shadow:inset 0 0 0 1px #dc2626; } .lg.vol { background:#dcfce7; box-shadow:inset 0 0 0 1px #16a34a; }
+.mob-scroll { flex:1; min-height:0; overflow:auto; -webkit-overflow-scrolling:touch; }
+#mob-modal :where(.mob-t th, .mob-t td) { border:0; height:auto; box-shadow:none; background:none; line-height:normal; text-align:left; position:static; min-width:0; }   /* niente stili del calendario turni */
+#mob-modal .mob-t { width:100%; border-collapse:separate; border-spacing:3px; table-layout:fixed; font-size:12px; }
+#mob-modal .mob-t thead th { text-align:center; border:0; box-shadow:none; position:sticky; top:0; z-index:2; background:var(--bg-card); padding:6px 2px; font-size:11px; font-weight:800; color:var(--text-sec); }
+#mob-modal .mob-t thead th:first-child { width:42px; }
+#mob-modal .mob-m td { padding:10px 4px 2px; font-weight:900; font-size:13px; text-transform:capitalize; color:var(--text-main); }
+#mob-modal .mob-d { text-align:center; padding:4px 0; line-height:1.05; } .mob-d b { display:block; font-size:16px; } .mob-d small { font-size:10px; color:var(--text-sec); font-weight:700; text-transform:uppercase; }
+#mob-modal tr.mob-fest .mob-d, #mob-modal tr.mob-fest .mob-d small { color:#dc2626; }
+#mob-modal tr.mob-today .mob-d b { background:#2563eb; color:#fff; border-radius:8px; padding:2px 0; }
+#mob-modal .mob-c { vertical-align:top; padding:5px 4px; height:44px; border-radius:8px; background:color-mix(in srgb, var(--text-sec) 8%, transparent); cursor:pointer; overflow:hidden; }
+#mob-modal .mob-c.past { background:none; cursor:default; }
+.mob-w { display:block; font-weight:700; font-size:11px; line-height:1.2; overflow-wrap:break-word; hyphens:auto; color:var(--text-main); }
+.mob-w i { color:var(--text-sec); font-style:normal; font-weight:600; }
+.mob-c em { display:block; margin-top:3px; font-style:normal; font-weight:800; font-size:10px; line-height:1.15; }
+#mob-modal .mob-c.mine { box-shadow:inset 0 0 0 2px #2563eb; }
+#mob-modal .mob-c.vol { background:color-mix(in srgb, #22c55e 22%, transparent); } .mob-c.vol .mob-vol { color:#16a34a; }
+#mob-modal .mob-c.ced { background:color-mix(in srgb, #ef4444 20%, transparent); } .mob-c.ced .mob-ced { color:#dc2626; text-transform:uppercase; }
+#mob-modal .mob-c.ced.vol { background:linear-gradient(180deg,color-mix(in srgb, #ef4444 20%, transparent) 55%,color-mix(in srgb, #22c55e 22%, transparent) 55%); }
+.mob-c.iv .mob-vol { color:#15803d; }
+.mob-c.sel { outline:3px solid #f59e0b; outline-offset:-1px; }
+.mob-sheet { position:absolute; left:0; right:0; bottom:0; z-index:5; background:var(--bg-card); border-top:1px solid var(--border); border-radius:16px 16px 0 0; box-shadow:0 -12px 30px -12px rgba(15,23,42,.45); padding:12px 16px calc(14px + env(safe-area-inset-bottom,0px)); }
+.mob-sh-h { display:flex; align-items:center; gap:8px; } .mob-sh-h b { flex:1; font-size:15px; text-transform:capitalize; }
+.mob-sh-h .ch-ib { border:none; background:none; color:var(--text-sec); cursor:pointer; display:flex; padding:4px; }
+.mob-sheet p { margin:6px 0; font-size:14px; } .mob-red { color:#dc2626; font-weight:800; }
+.mob-acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.mob-btn { flex:1 1 160px; border:none; border-radius:12px; padding:12px 14px; font:800 14px/1.1 'Plus Jakarta Sans',sans-serif; cursor:pointer; color:#fff; background:#2563eb; }
+.mob-btn.ok { background:#16a34a; } .mob-btn.vol { background:#16a34a; } .mob-btn.red { background:#dc2626; }
+.mob-btn.ghost { background:transparent; color:var(--text-main); box-shadow:inset 0 0 0 1px var(--border); }
+.mob-no { color:var(--text-sec); font-weight:600; }
+.mob-sheet .mob-hint { font-size:13px; color:var(--text-sec); font-weight:600; background:color-mix(in srgb, var(--text-sec) 10%, transparent); padding:8px 10px; border-radius:10px; }
+.mob-open { width:100%; display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:4px 12px; margin:4px 0 14px; padding:14px 16px; border:none; border-radius:18px; background:linear-gradient(135deg,#1e40af 0%,#2563eb 60%,#3b82f6 100%); color:#fff; text-align:left; cursor:pointer; font-family:'Plus Jakarta Sans',sans-serif; box-shadow:0 12px 26px -14px rgba(37,99,235,.8); -webkit-tap-highlight-color:transparent; }
+.mob-open:active { transform:scale(.99); }
+.mob-oi { width:46px; height:46px; border-radius:14px; background:rgba(255,255,255,.18); display:flex; align-items:center; justify-content:center; }
+.mob-oi .material-icons-round { font-size:26px; color:#fff; }
+.mob-ot { display:flex; flex-direction:column; min-width:0; } .mob-ot b { font-size:17px; font-weight:800; color:#fff; } .mob-ot small { font-size:12.5px; line-height:1.3; font-weight:600; color:rgba(255,255,255,.85); }
+.mob-oc { color:#fff; opacity:.9; font-size:26px; }
+.mob-ostats { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.mob-ostats span { background:rgba(255,255,255,.18); color:#fff; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+.mob-ostats span.red { background:#fee2e2; color:#b91c1c; } .mob-ostats span.green { background:#dcfce7; color:#166534; }
+html.acct-ro .mob-open, html.acct-fam .mob-open { display:none; }
+`;
+    document.head.appendChild(st);
+}
+
 
 // ── Area Coordinatore: "Chi si offre" ────────────────────────────────────
 // 29/11/2026 (Mat): un solo elenco, giorno per giorno: la fascia, chi la copre ora e chi si offre.
@@ -312,8 +498,8 @@ async function moAssign(k, orig, by) {
     if(typeof repCessioniEdits !== 'undefined' && repHas(repCessioniEdits, k)) { ccToast('Su questa fascia c’è una modifica non salvata in Modifica turni: salvala o annullala prima.', true); return; }
     const txt = `${repDisplayName(orig)} coprirà ${REP_SLOTS[s].long} di ${repDateLabel(date, true)}` + (who && who !== orig ? ` al posto di ${by === who ? 'te' : repDisplayName(who)}.` : '.') + ' Il cambio compare subito nel calendario.';
     const taker = by === orig;
-    const ask = taker ? `Ti prendi ${REP_SLOTS[s].long} di ${repDateLabel(date, true)}${who ? ' al posto di ' + repDisplayName(who) : ''}? Entra subito nei tuoi turni e ${who ? repDisplayName(who) : 'il coordinatore'} riceve un avviso e un messaggio in Chat.` : txt;
-    if(!(await ccConfirm(by === 'COORD' ? 'Assegnare la fascia?' : taker ? 'Prendi la reperibilità?' : 'Confermi il cambio?', ask, by === 'COORD' ? 'Assegna' : taker ? 'Me la prendo' : 'Conferma'))) return;
+    const ask = taker ? `Ti prendi ${REP_SLOTS[s].long} di ${repDateLabel(date, true)}${who ? ' al posto di ' + repDisplayName(who) : ''}? Viene inserita in automatico nei tuoi turni e ${who ? repDisplayName(who) : 'il coordinatore'} riceve un avviso e un messaggio in Chat.` : (who && by === who) ? `Dai ${REP_SLOTS[s].long} di ${repDateLabel(date, true)} a ${repDisplayName(orig)}? Viene inserita in automatico nei turni: da quel momento la copre ${repDisplayName(orig)}, che riceve un avviso e un messaggio in Chat.` : txt;
+    if(!(await ccConfirm(by === 'COORD' ? 'Assegnare la fascia?' : taker ? 'Prendi la reperibilità?' : (who && by === who) ? 'Dai la tua reperibilità?' : 'Confermi il cambio?', ask, by === 'COORD' ? 'Assegna' : taker ? 'Me la prendo' : (who && by === who) ? 'La do' : 'Conferma'))) return;
     const now = new Date().toISOString(), del = firebase.firestore.FieldValue.delete(), batch = db.batch();
     const prev = R.ces[k] ? repToOrig(R.ces[k].newDriver) : '';
     const ces = orig === tit ? del : { date, slotIndex: s, timeSlot: REP_SLOTS[s].long.replace('–', '-'), originalDriver: repDisplayName(tit) || null, newDriver: repDisplayName(orig), requestId: 'mi-offro', updatedAt: now };
@@ -321,18 +507,18 @@ async function moAssign(k, orig, by) {
     const offDel = {}; Object.keys(moData.off).forEach(n => { if((moData.off[n] || {})[k]) offDel[n] = { [k]: del }; });
     if(offDel[orig]) offDel[orig][k] = now;   // l'offerta di chi la riceve resta, segnata come assegnata
     const asg = { to: orig, from: who || '', by, at: now };
-    batch.set(moRef(), { asg: { [k]: asg }, cerca: { [k]: del }, off: offDel }, { merge: true });
+    batch.set(moRef(), { asg: { [k]: asg }, cerca: { [k]: del }, off: offDel, vol: { [k]: del } }, { merge: true });
     addLogWrite(batch, [{ k: 'repc', key: k, prev: prev || null, next: orig === tit ? null : orig }], 'Mi offro' + (by === 'COORD' ? '' : ' (accettata da ' + repDisplayName(by) + ')'));
     vibrate(); ccToast('Un attimo…');
     const res = await commitWithConfirm(batch);
     if(res && res.error) { ccToast('Non riuscito (' + (res.error.code || 'errore') + '): riprova.', true); return; }
     // copia locale subito (poi arriva la conferma dall'ascolto)
     if(orig === tit) delete repCessioniSaved[k]; else repCessioniSaved[k] = { newDriver: ces.newDriver, originalDriver: ces.originalDriver, requestId: 'mi-offro', id: k };
-    repInvalidate(); moData.asg[k] = asg; delete moData.cerca[k];
+    repInvalidate(); moData.asg[k] = asg; delete moData.cerca[k]; if(moData.vol) delete moData.vol[k];
     Object.keys(offDel).forEach(n => { if(n !== orig && moData.off[n]) delete moData.off[n][k]; });
     repAfterRemoteChange(); moAfterChange(); if(ccSection === 'offerte') renderCcOfferte(); moNavCount();
     if(taker) { seenMark('a|' + k + '|' + now); if(who) moChatThanks(who, k); ccToast(`Fatto: ${REP_SLOTS[s].label} di ${repDateLabel(date)} è tua, è già nei turni.${who ? ' ' + repDisplayName(who) + ' riceve avviso e messaggio.' : ''}`); }
-    else ccToast(`Fatto: ${repDisplayName(orig)} copre ${REP_SLOTS[s].label} di ${repDateLabel(date)}. Gli arriva la notifica.`);
+    else { if(who && by === who && orig !== who) moChatThanks(orig, k, 'give'); ccToast(`Fatto: ${repDisplayName(orig)} copre ${REP_SLOTS[s].label} di ${repDateLabel(date)}. È già nei turni e riceve avviso${by === who ? ' e messaggio in Chat' : ''}.`); }
 }
 
 // ── Notifiche sul telefono (anche ad app chiusa) ─────────────────────────
@@ -361,7 +547,7 @@ const moSrvOrig = serverExport;
 serverExport = async function() {
     const X = await moSrvOrig();
     try { const doc = await moRef().get(); const x = doc.exists ? (doc.data() || {}) : {}, obj = v => (v && typeof v === 'object') ? v : {};
-        moData = { off: obj(x.off), cerca: obj(x.cerca), asg: obj(x.asg), cnt: obj(x.cnt), lib: obj(x.lib) }; X.moMsgs = moServerMsgs(); }
+        moData = { off: obj(x.off), cerca: obj(x.cerca), asg: obj(x.asg), cnt: obj(x.cnt), lib: obj(x.lib), vol: obj(x.vol) }; X.moMsgs = moServerMsgs(); }
     catch(e) { console.error('Mi offro (motore):', e); X.moMsgs = []; }
     return X;
 };
@@ -375,7 +561,16 @@ function moOpenFromPush() { const go = () => { if(!finalData.length || !myCalDri
 
 function seenMark(id) { const x = moSeen(); x[id] = 1; x._v = 1; try { localStorage.setItem('mo_seen_v1', JSON.stringify(x)); } catch(e) {} }
 // Messaggio in Chat (conversazione a due) a chi ha messo in donazione la fascia
-function moChatThanks(holder, k) {
+// testi dei messaggi automatici in Chat (03/12/2026, Mat: tutto va segnalato ai diretti interessati)
+function moChatText(kind, other, k) {
+    const [date, s] = moSplit(k), first = (repDisplayName(other) || '').trim().split(/\s+/).pop(), nome = first ? first.charAt(0) + first.slice(1).toLowerCase() : '';
+    const hi = `Ciao${nome ? ' ' + nome : ''}! 👋\n`, when = `📅 ${repDateLabel(date, true)}\n🕐 ${REP_SLOTS[s].long}`;
+    if(kind === 'vol') return hi + `Mi offro per coprire la tua reperibilità:\n${when}\nSe vuoi, dal Calendario reperibilità puoi darmela con un tocco: viene inserita in automatico nei miei turni.`;
+    if(kind === 'unvol') return hi + `Ritiro la mia disponibilità per la tua reperibilità:\n${when}\nNon posso più coprirla.`;
+    if(kind === 'give') return hi + `Ti ho dato la mia reperibilità, come da tua disponibilità:\n${when}\nÈ già inserita in automatico nei tuoi turni. Grazie! 🚑`;
+    return hi + `Mi prendo io la tua reperibilità che avevi messo in donazione:\n${when}\nÈ già inserita in automatico nei turni, non devi fare nulla. Buon riposo! 🚑`;
+}
+function moChatThanks(holder, k, kind) {
     try {
         if(typeof chatWrite !== 'function') return;
         const me = chatMyDriverKey(); if(!me) return;
@@ -383,7 +578,7 @@ function moChatThanks(holder, k) {
         const [date, s] = moSplit(k), now = new Date().toISOString(), mid = chatNewId('m');
         const first = (repDisplayName(holder) || '').split(' ')[0];
         const nome = first ? first.charAt(0) + first.slice(1).toLowerCase() : '';
-        const text = `Ciao${nome ? ' ' + nome : ''}! 👋\nMi prendo io la tua reperibilità che avevi messo in donazione:\n📅 ${repDateLabel(date, true)}\n🕐 ${REP_SLOTS[s].long}\nÈ già segnata nei turni, non devi fare nulla. Buon riposo! 🚑`;
+        const text = moChatText(kind || 'take', holder, k);
         const patch = { msg: { [mid]: { c: cid, a: me, t: text, at: now } }, conv: { [cid]: chatData.conv[cid] ? { last: now } : { name: '', members: pair, by: me, at: now, last: now } } };
         if(!chatData.conv[cid]) chatData.conv[cid] = patch.conv[cid];
         chatData.msg[mid] = patch.msg[mid]; if(chatSeen) chatSeen.add(mid);

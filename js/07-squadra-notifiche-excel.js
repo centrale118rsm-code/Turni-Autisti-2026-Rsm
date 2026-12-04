@@ -197,7 +197,7 @@
         if(st.dataSource !== 'firebase') return { excel: true, overrides: st.manualOverrides || {} };
         const year = SHIFT_YEAR, removed = oc.removed || {};
         const names = (Array.isArray(oc.baseNames) ? oc.baseNames : []).concat((Array.isArray(oc.added) ? oc.added : []).map(o => o && o.name))
-            .filter(n => n && !removed[n] && !['TEST', 'COORDINATORE'].includes(String(n).trim().toUpperCase()));
+            .filter(n => n && !removed[n] && !['TEST', 'TESTER', 'COORDINATORE'].includes(String(n).trim().toUpperCase()));
         const uniq = [...new Set(names)];
         const grid = buildBlankYearData(year, uniq, NEXT_YEAR_MONTHS);
         const docs = await Promise.all(Array.from({ length: 12 }, (_, m) => infFbDoc(db, monthDocName(year, m)).catch(() => null)));
@@ -645,6 +645,7 @@
     // ── Modalità server (usata dal motore su GitHub) ──
     function serverReady() { return appBooted && finalData.length > 1 && (dataSourceMode !== 'firebase' || fbMonthsReady()); }
     async function serverExport() {
+        try { if(typeof auServerRun === 'function') await auServerRun(); } catch(e) { console.warn('Automatiche (motore):', e); }   // richieste automatiche prima di leggere i turni
         const today = new Date(); today.setHours(0, 0, 0, 0);
         const from = new Date(today); from.setDate(from.getDate() - 35);
         const fromIso = ymd(from), todayIso = ymd(today), horizon = repDateAdd(todayIso, 70);
@@ -673,7 +674,7 @@
             // il motore gira ogni 15 minuti: per riconoscere le richieste nuove bastano le ultime 15
             // (ogni documento letto è una lettura Firebase, e il giro si ripete ~90 volte al giorno)
             const q = await db.collection('richieste_turni').orderBy('timestamp', 'desc').limit(15).get();
-            requests = q.docs.map(x => { const r = x.data(); return { id: x.id, name: r.name || '', type: (RICHIESTE_TYPE_LABELS && RICHIESTE_TYPE_LABELS[r.type]) || String(r.type || '').replace(/_/g, ' '), kind: r.type || '', timeSlot: r.timeSlot || '', auto: reqIsAutoCessione(r), dateFrom: r.dateFrom || '', dateTo: r.dateTo || '', swapWith: r.swapWith || '', inserted: !!r.insertedInShifts }; });
+            requests = q.docs.map(x => { const r = x.data(); return { id: x.id, name: r.name || '', type: (RICHIESTE_TYPE_LABELS && RICHIESTE_TYPE_LABELS[r.type]) || String(r.type || '').replace(/_/g, ' '), kind: r.type || '', timeSlot: r.timeSlot || '', auto: reqIsAutoCessione(r), autoCell: typeof auSkipArrival === 'function' && auSkipArrival(r), dateFrom: r.dateFrom || '', dateTo: r.dateTo || '', swapWith: r.swapWith || '', inserted: !!r.insertedInShifts }; });
         } catch(e) {}
         // note degli operatori ancora da gestire: al coordinatore arrivano come le richieste (id nuovo se la nota cambia)
         const notes = (prefsDoc && prefsDoc[NOTE_FIELD]) || {};
@@ -699,7 +700,7 @@
         const coordinators = [COORD_ID, coordinatorName, cd && cd.name, cd && cd.originalName].concat(typeof AS_OPERATORI !== 'undefined' ? AS_OPERATORI : []).filter(Boolean).map(x => String(x).toUpperCase());
         await consFlush(4000);   // il motore chiude subito dopo: salva prima il contatore dei consumi
         return { team: document.title, url: appBaseUrl(), today: todayIso, tomorrow, people: people.map(d => ({ orig: d.originalName, name: d.name, slug: calSlug(d.originalName) })),
-            ics, schedule, labels, repTomorrow, prefs: prefsDoc, subs, requests, coordinators, noteMsgs };
+            ics, schedule, labels, repTomorrow, prefs: prefsDoc, subs, requests, coordinators, noteMsgs, autoMsgs: typeof auServerMsgs === 'function' ? auServerMsgs() : [] };
     }
     async function serverRemoveSubs(ids) {
         if(!ids || !ids.length) return 0;
