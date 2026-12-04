@@ -1,0 +1,57 @@
+# Ogni 30 minuti (di notte ogni ora e mezza): aggiorna i calendari del telefono (cartella cal/) e manda le notifiche.
+# Serve il secret VAPID_PRIVATE (Settings › Secrets and variables › Actions).
+# GitHub fa partire i giri programmati solo 4-6 volte al giorno (non ogni 15 minuti come chiesto):
+# per questo ogni giro resta acceso quasi 6 ore e rifà il lavoro da solo ogni mezz'ora (di notte ogni ora e mezza).
+# Il giro programmato dopo aspetta in coda che finisca questo, così il motore non si ferma mai.
+name: Motore notifiche e calendari
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: motore
+  cancel-in-progress: false
+
+jobs:
+  motore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      APP_URL: https://centrale118rsm-code.github.io/Turni-Autisti-2026-Rsm/
+      VAPID_PUBLIC: BPvOo7NWWmc9D3HthtIDDR4E03F_lOuGuoa_eHpgrvuYHr9lAs0AGbDPd7-PKdJglzBiRG4rwVlq68KFcCamcM0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Librerie
+        run: npm install --prefix .github/motore --no-audit --no-fund
+      - name: Calendari e notifiche (ogni 30 minuti, di notte ogni ora e mezza, per quasi 6 ore)
+        run: |
+          git config user.name "motore-turni"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          end=$(( $(date +%s) + 340 * 60 ))
+          ok=0
+          while :; do
+            git pull --rebase -q || echo "pull non riuscito, uso la copia che ho"
+            if node .github/motore/motore.mjs; then ok=1; else ok=0; echo "::warning::giro non riuscito"; fi
+            git add cal push
+            if ! git diff --cached --quiet; then
+              git commit -q -m "Motore: calendari e stato notifiche aggiornati"
+              for i in 1 2 3; do git pull --rebase -q && git push -q && break; sleep 5; done
+            fi
+            # ogni 30 minuti di giorno, ogni ora e mezza di notte (23-6 ora italiana): meno letture Firebase
+            now=$(date +%s); ora=$(TZ=Europe/Rome date +%-H)
+            if [ $ora -ge 23 ] || [ $ora -lt 6 ]; then passo=5400; else passo=1800; fi
+            pausa=$(( passo - now % passo ))
+            [ $(( now + pausa )) -ge $end ] && break
+            sleep $pausa
+          done
+          [ $ok = 1 ]
+        env:
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
