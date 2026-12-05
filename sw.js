@@ -38,6 +38,7 @@ const urlsToCache = [
   './js/21-avvisi.js',
   './js/22-automatiche.js',
   './js/23-attivita.js',
+  './js/24-giorni-evidenziati.js',
   './css/gioco.css',
   './css/modifica.css',
   './js/guida.js',
