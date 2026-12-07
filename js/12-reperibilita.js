@@ -904,12 +904,12 @@
         if(chk && chk.day.length) dateClass += ' chk-warn';
         const nev = typeof noteEvDateAttrs === 'function' ? noteEvDateAttrs(ymd(dateObj)) : null;   // 04/12: evento per tutti, il giorno lampeggia
         if(nev) dateClass += nev.cls;
-        let html = `<td class="${dateClass}"${nev ? nev.style : ''}${coordEditModeActive ? ` onclick="if(coordCellTool==='hl')dmToggle(${i})"` : ` onclick="event.stopPropagation();dayStaffOpen(${i})"`}${chk && chk.day.length ? ` title="${esc(chk.day.join(' \u00b7 '))}"` : nev ? ` title="${esc(nev.title)}"` : ''}>${dNum}<small>${dayWeek}</small>${nev ? nev.tag : ''}${holidayName?`<div class="holiday-name">${String(holidayName).toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase())}</div>`:""}<div class="day-staff-counts"><span class="${mClass}" title="Operatori mattina">M<b>${countM}</b></span><span class="${pClass}" title="Operatori pomeriggio">P<b>${countP}</b></span>${nightBadge}</div></td>`;
+        let html = `<td class="${dateClass}"${nev ? nev.style : ''}${coordEditModeActive ? ` onclick="if(coordCellTool==='hl')dmToggle(${i})"` : ` onclick="event.stopPropagation();dayStaffOpen(${i})"`}${chk && chk.day.length ? ` title="${esc(chk.day.join(' \u00b7 '))}"` : nev ? ` title="${esc(nev.title)}"` : ''}>${typeof noteFlagHtml === 'function' ? noteFlagHtml(ymd(dateObj), '_day') : ''}${dNum}<small>${dayWeek}</small>${nev ? nev.tag : ''}${holidayName?`<div class="holiday-name">${String(holidayName).toLowerCase().replace(/(^|\s)\S/g, m => m.toUpperCase())}</div>`:""}<div class="day-staff-counts"><span class="${mClass}" title="Operatori mattina">M<b>${countM}</b></span><span class="${pClass}" title="Operatori pomeriggio">P<b>${countP}</b></span>${nightBadge}</div></td>`;
 
         let prevRow = finalData[i-1];
         const isoDate = ymd(dateObj); fmtDateCtx = isoDate;
         rtCols.forEach(d => {
-            let cellInfo = row[d.idx] || { v:"", subV:"" };
+            let cellInfo = row[d.idx] || { v:"", subV:"" }; fmtCellCtx = { info: cellInfo, r: i, c: d.idx };
             let prevCellInfo = prevRow ? prevRow[d.idx] : null;
             let v = (cellInfo.v || "").toString().trim();
             if(isRepStr(v)) { let si = v.indexOf('/'); if(si !== -1) v = v.substring(0, si).trim(); }
