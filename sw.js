@@ -42,8 +42,6 @@ const urlsToCache = [
   './js/24-giorni-evidenziati.js',
   './js/storico-ferie-dati.js',
   './js/25-storico-ferie.js',
-  './js/storico-feste-dati.js',
-  './js/28-regole-feste.js',
   './js/29-derby.js',
   './js/30-saldo-settimana.js',
   './css/gioco.css',

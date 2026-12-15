@@ -1242,7 +1242,7 @@
         body.innerHTML = `
             <div class="me2-head">${meAsDriver() ? `<button class="me-as-change" onclick="meAsReset()"><span class="material-icons-round">swap_horiz</span>Cambia operatore</button>` : ''}<b>${esc(d.name)}</b><small>${today.toLocaleDateString('it-IT', { weekday:'long', day:'numeric', month:'long' })}</small></div>
                         <div id="me-tabs-wrap" class="me-cal-first">${meTabsHtml(d)}</div>
-            ${meAsDriver() ? '' : meSaldoHtml(d)}${absCard}`;
+            ${absCard}`;
         meChatScrollEnd();
     }
     // ── 06/12/2026 (Mat): accesso FAMILIARE ─────────────────────────────────────
