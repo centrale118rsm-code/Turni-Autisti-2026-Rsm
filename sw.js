@@ -5,7 +5,7 @@
 // v7: modalità offline. Il nome della cache è solo di questa app: le app dello stesso sito
 // (ufficiale autisti, infermieri) hanno le loro cache e non si toccano.
 const CACHE_PREFIX = 'ufficiale-autisti-';
-const CACHE_NAME = CACHE_PREFIX + 'v99';
+const CACHE_NAME = CACHE_PREFIX + 'v100';
 const OLD_CACHES = ['turni-autisti-cache-v1', 'turni-autisti-cache-v2', 'turni-autisti-cache-v3', 'turni-autisti-cache-v4', 'turni-autisti-cache-v5', 'turni-autisti-cache-v6'];   // cache della vecchia app ufficiale (file unico)
 
 const urlsToCache = [
@@ -43,6 +43,7 @@ const urlsToCache = [
   './js/storico-ferie-dati.js',
   './js/25-storico-ferie.js',
   './js/29-derby.js',
+  './js/30-saldo-settimana.js',
   './css/gioco.css',
   './css/modifica.css',
   './js/guida.js',
