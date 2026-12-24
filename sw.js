@@ -1,11 +1,11 @@
 // Service worker dell'app autisti UFFICIALE: notifiche sul telefono e MODALITÀ OFFLINE.
 // Senza rete l'app si apre lo stesso con l'ultimo calendario scaricato (sola lettura):
-// pagina, librerie, caratteri ed Excel restano in una copia sul dispositivo.
-// Con la rete si scarica sempre la versione nuova (pagina ed Excel: prima Internet, poi la copia).
+// pagina, librerie, caratteri e immagini restano in una copia sul dispositivo.
+// Con la rete si scarica sempre la versione nuova (pagina: prima Internet, poi la copia).
 // v7: modalità offline. Il nome della cache è solo di questa app: le app dello stesso sito
 // (ufficiale autisti, infermieri) hanno le loro cache e non si toccano.
 const CACHE_PREFIX = 'ufficiale-autisti-';
-const CACHE_NAME = CACHE_PREFIX + 'v110';
+const CACHE_NAME = CACHE_PREFIX + 'v111';
 const OLD_CACHES = ['turni-autisti-cache-v1', 'turni-autisti-cache-v2', 'turni-autisti-cache-v3', 'turni-autisti-cache-v4', 'turni-autisti-cache-v5', 'turni-autisti-cache-v6'];   // cache della vecchia app ufficiale (file unico)
 
 const urlsToCache = [
@@ -30,7 +30,6 @@ const urlsToCache = [
   './js/14-equita-nuova.js',
   './js/15-ritocchi.js',
   './js/16-chat.js',
-  './js/17-vista-excel.js',
   './js/18-mi-offro.js',
   './css/chat.css',
   './css/mi-offro.css',
@@ -42,6 +41,10 @@ const urlsToCache = [
   './js/24-giorni-evidenziati.js',
   './js/storico-ferie-dati.js',
   './js/25-storico-ferie.js',
+  './js/27-motore-turni.js',
+  './js/26-area-admin.js',
+  './js/32-motore-genera.js',
+  './js/33-genera-turni.js',
   './js/29-derby.js',
   './js/30-saldo-settimana.js',
   './css/gioco.css',
@@ -101,7 +104,7 @@ self.addEventListener('fetch', (event) => {
   // Firebase (turni, accessi), GitHub e il resto vanno sempre in rete: i turni offline li tiene Firestore
   if (!sameSite && !CDN_HOSTS.includes(url.hostname)) return;
   if (url.hostname === 'www.gstatic.com' && !url.pathname.startsWith('/firebasejs/')) return;
-  if (req.mode === 'navigate' || /\.(xlsx|xlsm|html?)$/i.test(url.pathname)) { event.respondWith(networkFirst(event, bareKey(req.url))); return; }
+  if (req.mode === 'navigate' || /\.(html?)$/i.test(url.pathname)) { event.respondWith(networkFirst(event, bareKey(req.url))); return; }
   if (sameSite && !/(\.(png|jpe?g|gif|svg|webp|ico|mp3)|\/manifest\.json)$/i.test(url.pathname)) { event.respondWith(networkFirst(event, bareKey(req.url))); return; }
   event.respondWith(cacheFirst(event));
 });

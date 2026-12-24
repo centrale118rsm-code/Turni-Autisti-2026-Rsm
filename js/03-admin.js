@@ -281,7 +281,7 @@
                     <li>Maiuscole e minuscole non contano. La password resta scritta qui, così non la perdi.</li>
                     <li>Il motore delle notifiche e il calendario sul telefono (iPhone/Google) continuano a funzionare.</li>
                 </ul></div>
-            <div class="adm-note" style="margin-top:12px"><span class="material-icons-round">info</span><div><b>Cosa protegge davvero.</b> Chi apre il link dell’app senza password non vede i turni. Però è un blocco della pagina: i dati su Firebase, il file Excel e i calendari .ics nel repository restano leggibili da chi sa dove guardare. Per una protezione vera servono anche regole Firebase legate alla password: vedi la proposta nel progetto.</div></div>`;
+            <div class="adm-note" style="margin-top:12px"><span class="material-icons-round">info</span><div><b>Cosa protegge davvero.</b> Chi apre il link dell’app senza password non vede i turni. Però è un blocco della pagina: i dati su Firebase e i calendari .ics nel repository restano leggibili da chi sa dove guardare. Per una protezione vera servono anche regole Firebase legate alla password: vedi la proposta nel progetto.</div></div>`;
     }
     async function admGateSave() {
         const inp = document.getElementById('adm-gate-pw'), pw = (inp && inp.value || '').trim();
@@ -424,8 +424,8 @@
             can:['Tutto quello che vede l’Ospite', 'Riceve le nuove richieste del portale', 'Vede tutte le note e può cancellarle', 'Le sue note escono come “Centrale Operativa 118”'],
             cant:['Non ha una colonna nel calendario', 'Non modifica i turni senza la password dell’Area coordinatore'] },
         coord: { name:'Coordinatore', icon:'workspace_premium', color:'#d97706', how:'È il coordinatore designato. Per modificare entra nell’Area coordinatore con la sua password: l’accesso dura finché l’app resta aperta.',
-            can:['Modifica turni e reperibilità, bozza del mese, importa da Excel', 'Gestisce le richieste del portale e le inserisce nei turni', 'Spettanze di ferie e permessi per operatore', 'Messaggi all’apertura, note, storico dei cambi con Annulla', 'Copie di sicurezza e ripristino, chiusura e apertura dell’anno', 'Riceve le notifiche delle nuove richieste (se le ha attive)'],
-            cant:['Non apre questo pannello senza la password admin'] }
+            can:['Modifica turni e reperibilità', 'Gestisce le richieste del portale e le inserisce nei turni', 'Spettanze di ferie e permessi per operatore', 'Messaggi all’apertura, note, storico dei cambi con Annulla', 'Riceve le notifiche delle nuove richieste (se le ha attive)'],
+            cant:['Non apre questo pannello senza la password admin', 'Bozza del mese, regole ferie, copie e impostazioni: si aprono dall’Area admin'] }
     };
     const admExtraRoles = () => [
         { name:'Riceve le richieste', icon:'mark_email_unread', color:'#7c3aed', how:'Nomi fissi nell’app: ' + (typeof AS_OPERATORI !== 'undefined' ? AS_OPERATORI.join(', ') : '—') + '.',
@@ -586,7 +586,7 @@
                 ${admKpi('pending_actions', pend.length, 'Da gestire', pend.length ? 'la più vecchia ' + admAgo(Math.min(...pend.map(r => admMs(r.timestamp)))) : 'nessuna', pend.length ? 'warn' : 'ok')}
                 ${admKpi('inbox', all.length, 'Ricevute', 'ultime ' + all.length, 'info')}
                 ${admKpi('event_available', all.filter(r => r.insertedInShifts).length, 'Inserite nei turni', '', 'ok')}
-                ${admKpi('bolt', all.filter(r => admAutoDone(r)).length, 'Passate in automatico', 'Area coordinatore › Automatiche', 'info')}
+                ${admKpi('bolt', all.filter(r => admAutoDone(r)).length, 'Passate in automatico', 'Area coordinatore › Richieste', 'info')}
             </div>
             <div class="adm-toolbar"><div class="adm-seg">${[['gestire', 'Da gestire'], ['inserite', 'Inserite'], ['tutte', 'Tutte']].map(([k, l]) => `<button class="${admReqFilter === k ? 'on' : ''}" onclick="admReqSet('${k}')">${l}</button>`).join('')}</div>
                 <button class="adm-btn sm" onclick="closeAdminPanel();setTimeout(()=>openCoordConsole('panoramica'),300)"><span class="material-icons-round">open_in_new</span>Gestisci nell’Area coordinatore</button></div>
@@ -673,7 +673,6 @@
         if(!salAt || Date.now() - salAt > 2 * 864e5) add('info', 'account_balance_wallet', 'Saldi per il portale Richieste non aggiornati di recente', `Ultimo aggiornamento ${admAgo(salAt)}.`, '', '');
         if(consG) ['r', 'w', 'x'].forEach(k => { const v = consG.kinds[k][consG.kinds[k].length - 1], p = v / CONS_LIMITS[k];
             if(p >= .7) add(p >= 1 ? 'err' : 'warn', 'data_usage', `${CONS_KIND[k]} Firebase di oggi: ${consFmt(v)} su ${consFmt(CONS_LIMITS[k])} gratuite`, p >= 1 ? (consG.plan === 'blaze' ? 'Oltre la quota gratuita: con il piano Blaze il resto si paga (pochi centesimi).' : 'Oltre la quota gratuita: con il piano gratuito Firebase smette di rispondere fino a domani.') : 'Ci si sta avvicinando alla quota gratuita di oggi.', "admGo('consumi')", 'Vedi consumi'); });
-        if(dataSourceMode === 'excel') add('info', 'table_view', 'I turni arrivano dal file Excel', 'L’app è in modalità Excel: le modifiche si fanno sul file.', '', '');
         const rank = { err: 0, warn: 1, info: 2 }; return out.sort((a, b) => rank[a.sev] - rank[b.sev]);
     }
     function admGo(tab) { const b = document.querySelector(`#admin-panel-modal .admin-tab-btn[data-tab="${tab}"]`); switchAdminTab(tab, b); }
@@ -722,7 +721,6 @@
             <div class="adm-card"><h4><span class="material-icons-round">dns</span>Stato del sistema</h4><div class="adm-sts">
                 ${status(fbReady && fbAuth && fbAuth.currentUser ? 'ok' : 'err', 'Collegamento a Firebase', fbReady && fbAuth && fbAuth.currentUser ? 'attivo' : 'assente')}
                 ${status(admData.sessionsOk ? 'ok' : 'err', 'Lettura dei dati', admData.sessionsOk ? 'regolare' : 'non riuscita')}
-                ${status('ok', 'Origine dei turni', dataSourceMode === 'firebase' ? 'solo app' : 'file Excel')}
                 ${status('ok', 'Anno attivo', activeYear + (archivedYears.length ? ` · archiviati ${archivedYears.join(', ')}` : ''))}
                 ${status(coordinatorName ? (coordSub ? 'ok' : 'warn') : 'warn', 'Coordinatore designato', coordinatorName ? coordinatorName + (coordSub ? ' · notifiche attive' : ' · notifiche spente') : 'nessuno')}
                 ${status(!M ? 'muted' : (M.ok ? (now - M.last > 36e5 ? 'warn' : 'ok') : 'err'), 'Motore notifiche (GitHub)', M ? `ultimo giro ${admWhen(M.last)} · ${M.event === 'schedule' ? 'automatico' : 'avviato a mano'} · ${M.ok ? 'riuscito' : 'fallito'}${M.running ? ' · in corso' : ''}` : admMotoreData.pending ? 'controllo…' : 'non disponibile')}
@@ -1221,9 +1219,8 @@
 
     // ── Conteggio Orario / Area Coordinatore: stato globale ──────────────────
     const COORD_PW_H = ['4402503b9ecdaa8a6a505ff84dab56a22e076cb373f9106cb2458d6e3c18569a'];   // area coordinatore: vale anche la password della scelta COORDINATORE
-    let rawFinalData = [];                 // dati "puri" letti dall'ultimo Excel caricato
+    let rawFinalData = [];                 // dati "puri" dell'anno, senza le modifiche
     let manualOverrides = {};              // chiave "NOME__MESE-giorno" -> {v,subV,customMinutes}
-    let excelSyncedMarks = {};             // key -> valore (JSON) già segnato come riportato su Excel
     let coordEditModeActive = false;
     let coordEditBaseline = {};            // stato manualOverrides all'apertura della modalità modifica
     let coordUndoStack = [], coordRedoStack = [];
