@@ -5,7 +5,7 @@
 // v7: modalità offline. Il nome della cache è solo di questa app: le app dello stesso sito
 // (ufficiale autisti, infermieri) hanno le loro cache e non si toccano.
 const CACHE_PREFIX = 'ufficiale-autisti-';
-const CACHE_NAME = CACHE_PREFIX + 'v111';
+const CACHE_NAME = CACHE_PREFIX + 'v112';
 const OLD_CACHES = ['turni-autisti-cache-v1', 'turni-autisti-cache-v2', 'turni-autisti-cache-v3', 'turni-autisti-cache-v4', 'turni-autisti-cache-v5', 'turni-autisti-cache-v6'];   // cache della vecchia app ufficiale (file unico)
 
 const urlsToCache = [
@@ -117,7 +117,9 @@ self.addEventListener('push', (event) => {
   const title = d.title || 'Turni 118';
   event.waitUntil(self.registration.showNotification(title, {
     body: d.body || '',
-    icon: 'icon-autisti3-192.png',
+    icon: d.alert ? 'avviso-rosso.png' : 'icon-autisti3-192.png',
+    requireInteraction: !!d.alert,   // richiesta non autorizzata: resta finché non la tocchi
+    vibrate: d.alert ? [300, 120, 300, 120, 300] : undefined,
     badge: 'icon-autisti3-192.png',
     tag: d.tag || undefined,
     renotify: !!d.tag,
