@@ -87,10 +87,11 @@
     // Reperibilità di 24 h dalle 13 dopo la mattina: il giorno dopo il turnista fa la notte,
     // il diurnista il pomeriggio.
     function asCoverageMsg(dd, k, n, name) {
+        if(k !== 'N' && n === 1) return '';   // 29/12/2026 (Mat): l'avviso «una sola ambulanza» non deve mai comparire
         if(k === 'N' || n >= 2) return `${name}: ${n} su ${coverageMin[k]}`;
         const rest = drivers.filter(d => !d.hidden && ['R', 'r'].includes(workCode(dd.rowIdx, d.idx))).map(d => d.name);
         const who = rest.length ? ' (di riposo: ' + rest.join(', ') + ')' : ' (nessuno di riposo)';
-        return n === 0 ? `${name}: nessuna ambulanza, richiamare dal riposo${who}` : `${name}: una sola ambulanza, richiamare qualcuno dal riposo${who}`;
+        return `${name}: nessuna ambulanza, richiamare dal riposo${who}`;
     }
     function asExtraChecks(allDays, get, flag, active) {
         // solo dalla settimana in corso in poi: i mesi passati sono storia, non si pianificano più
@@ -112,6 +113,8 @@
             if(!/^[Mm]$/.test(c) || !n) return;
             // conta il turno del giorno DOPO: chi passa da turnista a diurnista fa il pomeriggio, non la notte
             // (29/12/2026, Mat), e chi passa da diurnista a turnista fa il pomeriggio o la notte
+            // fascia 7-13 del giorno dopo ceduta a un collega: quella mattina è libero, può fare qualsiasi turno (29/12/2026, Mat)
+            const morn = (R.days[ymd(days[i + 1].date)] || [])[1]; if(morn && morn !== who) return;
             const say = m => flag(days[i + 1].rowIdx, d.idx, 'dopo la reperibilità ' + m);
             if(/^[mpr]$/.test(n)) { if(n !== 'p') say('il diurnista dovrebbe fare il pomeriggio'); }
             else if(c === 'M') { if(n !== 'N') say('il turnista dovrebbe fare la notte'); }
