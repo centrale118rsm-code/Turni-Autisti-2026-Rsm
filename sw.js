@@ -46,6 +46,7 @@ const urlsToCache = [
   './js/32-motore-genera.js',
   './js/33-genera-turni.js',
   './js/34-sospeso.js',
+  './js/35-buon-anno.js',
   './js/29-derby.js',
   './js/30-saldo-settimana.js',
   './css/gioco.css',
