@@ -6,6 +6,7 @@
     }
     function setOverride(key, value) {
         let prev = manualOverrides[key] !== undefined ? Object.assign({}, manualOverrides[key]) : null;
+        if(archOtherYear(key)) return prev;
         // C.O. dell'anno dopo messo a gennaio-marzo (dalle ferie desiderate): finché resta C.O. si tiene l'anno
         if(value && prev && prev.coY && value.coY === undefined && String(value.subV || '').trim().toLowerCase() === 'f') value = Object.assign({}, value, { coY: prev.coY });
         if(value && typeof absNoRUnderFerie === 'function') { const ym = /@(\d{4})$/.exec(key); value = absNoRUnderFerie(value, ym ? +ym[1] : SHIFT_YEAR); }   // 12/12/2026: niente R sotto le ferie
@@ -103,8 +104,12 @@
     }
 
     function enterCoordEdit() {
-        if(isViewingArchive()) { ccToast(`Il ${SHIFT_YEAR} è archiviato: si può solo consultare. Torna al ${activeYear} per modificare.`, true); return; }
-        closeCoordConsole();
+        if(isViewingArchive() && !archEdit) {   // anno chiuso: solo il TESTER
+            const r = calTopRow();
+            archStart().then(ok => { if(!ok) return; closeCoordConsole(); toggleCoordEditMode(true); updateYearUi(); setTimeout(() => calGoRow(r), 250); });
+            return;
+        }
+        closeCoordConsole(); if(archEdit) return;
         if(!coordEditModeActive) toggleCoordEditMode(true);
         setTimeout(() => { scrollToToday(); }, 200);
     }
@@ -114,7 +119,7 @@
             const choice = await ccDialog(`Hai ${n} ${n===1?'modifica non salvata':'modifiche non salvate'}`, 'Salvale per renderle visibili a tutti, oppure mettile in sospeso e prosegui più tardi: le vedrà solo il coordinatore. Se le scarti si torna alla versione salvata.', [
                 { label:'Continua a modificare', kind:'ghost', value:null },
                 { label:'Scarta', kind:'danger', value:'discard' },
-                { label:'Prosegui più tardi', value:'later' },
+                ...(archEdit ? [] : [{ label:'Prosegui più tardi', value:'later' }]),
                 { label:'Salva ed esci', kind:'primary', value:'save' }
             ]);
             if(!choice) return false;
@@ -135,7 +140,7 @@
         document.getElementById('tool-wheel').classList.toggle('show', active);
         if(active) {
             if(!coordUndoStack.length && !pendingChangesCount()) coordEditBaseline = JSON.parse(JSON.stringify(manualOverrides));
-            setTimeout(sospEnter, 400);   // lavoro in sospeso e bozza del dispositivo
+            setTimeout(() => archEdit ? draftOfferRestore() : sospEnter(), 400);   // lavoro in sospeso e bozza del dispositivo
             setTimeout(mnCleanLeftovers, 700);   // 15/12/2026: N rimaste dopo un M+N → S (da salvare)
             attachCellEditHandlers();
             setCoordTool('select', null, null, true);
@@ -144,7 +149,7 @@
             coordPaintTool = null; coordSwapMode = false; coordSwapFirst = null;
             coordSeqTool = null; coordRepTool = null; coordRepMoveFirst = null;
             document.body.classList.remove('paint-active', 'swap-active', 'select-active');
-            detachCellEditHandlers();
+            detachCellEditHandlers(); archEnd();
         }
         if(finalData.length) renderTable();   // ridisegno completo: in modifica compaiono gli avvisi di copertura e regole
         if(!active) clearTimeout(rtHeadTimer);
@@ -321,12 +326,12 @@
         if(!coordEditModeActive) return;
         if(!coordPaintTool) {
             if(!coordSwapMode && e.pointerType === 'mouse' && e.button === 0) {
-                const t = e.target.closest('td[data-col]');
+                const t = e.target.closest('td[data-col][data-row]');
                 if(t) { applyEditModeDraggable(); t.setAttribute('draggable', 'true'); }
             }
             return;
         }
-        let td = e.target.closest('td[data-col]'); if(!td) return;
+        let td = e.target.closest('td[data-col][data-row]'); if(!td) return;
         e.preventDefault();
         // 04/12/2026 (Mat): PL e PS dalla ruota chiedono subito giornata intera o quante ore (niente più orologio a parte)
         if(!coordPaintTool.clear && (coordPaintTool.subV === 'pl' || coordPaintTool.subV === 'ps') && typeof PERM_HOURLY !== 'undefined') { sepPermKind = coordPaintTool.subV; openCellToolPopup(+td.dataset.col, +td.dataset.row, 'perm'); return; }
@@ -336,7 +341,7 @@
     function coordOnPointerMove(e) {
         if(!coordPainting || !coordPaintTool) return;
         let el = document.elementFromPoint(e.clientX, e.clientY);
-        let td = el ? el.closest('td[data-col]') : null; if(!td) return;
+        let td = el ? el.closest('td[data-col][data-row]') : null; if(!td) return;
         const key = cellKey(+td.dataset.row, +td.dataset.col);
         if(coordPaintTouchedKeys.has(key)) return;
         paintOneCell(+td.dataset.row, +td.dataset.col);
@@ -350,19 +355,19 @@
     }
     function coordOnDragStart(e) {
         if(!coordEditModeActive || coordPaintTool || coordSwapMode) return;
-        let td = e.target.closest('td[data-col]'); if(!td) return;
+        let td = e.target.closest('td[data-col][data-row]'); if(!td) return;
         coordDragSource = { row:+td.dataset.row, col:+td.dataset.col };
         td.classList.add('coord-dragging');
         e.dataTransfer.effectAllowed = 'move';
         try { e.dataTransfer.setData('text/plain','shift'); } catch(err) {}
         coordColumnCellsCache = {};
-        document.querySelectorAll(`#main-table td[data-col="${coordDragSource.col}"]`).forEach(t => { coordColumnCellsCache[+t.dataset.row] = t; });
+        document.querySelectorAll(`#main-table td[data-row][data-col="${coordDragSource.col}"]`).forEach(t => { coordColumnCellsCache[+t.dataset.row] = t; });
         coordLastFillRange = null;
     }
     function coordClearFillHighlight() { Object.values(coordColumnCellsCache).forEach(t => t.classList.remove('coord-fillover')); }
     function coordOnDragOver(e) {
         if(!coordEditModeActive || !coordDragSource) return;
-        let td = e.target.closest('td[data-col]'); if(!td) return;
+        let td = e.target.closest('td[data-col][data-row]'); if(!td) return;
         e.preventDefault();
         let dest = { row:+td.dataset.row, col:+td.dataset.col };
         if(dest.col === coordDragSource.col) {
@@ -378,10 +383,10 @@
             td.classList.add('coord-dragover');
         }
     }
-    function coordOnDragLeave(e) { let td = e.target.closest('td[data-col]'); if(td) td.classList.remove('coord-dragover'); }
+    function coordOnDragLeave(e) { let td = e.target.closest('td[data-col][data-row]'); if(td) td.classList.remove('coord-dragover'); }
     function coordOnDrop(e) {
         if(!coordEditModeActive) return; e.preventDefault();
-        let td = e.target.closest('td[data-col]'); if(!td || !coordDragSource) return;
+        let td = e.target.closest('td[data-col][data-row]'); if(!td || !coordDragSource) return;
         td.classList.remove('coord-dragover'); coordClearFillHighlight();
         let dest = { row:+td.dataset.row, col:+td.dataset.col };
         if(dest.row === coordDragSource.row && dest.col === coordDragSource.col) { coordDragSource = null; coordLastFillRange = null; return; }

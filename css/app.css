@@ -2,7 +2,7 @@
         :root {
             --safe-top: env(safe-area-inset-top, 0px);
             --header-base-h: 60px;
-            --header-h: calc(var(--header-base-h) + var(--safe-top));
+            --header-h: calc(var(--header-base-h) + var(--safe-top) + var(--ybar, 0px));
             --primary: #1d4ed8;
             --bg: #e9edf3;
             --bg-card: #ffffff;
@@ -3907,7 +3907,7 @@
         body.dark-mode .nchat-head > .material-icons-round { background:rgba(167,139,250,.16); color:#c4b5fd; }
         /* barra scorrevole degli autisti subito sotto la barra in alto */
         #as-ticker { top: calc(var(--header-base-h) + var(--safe-top)); bottom: auto; height: 32px; z-index: 1001; background: #0a1128; border-top: 1px solid rgba(255,255,255,0.1); border-bottom: 3px solid var(--coral); font: 500 12px/29px 'Inter', sans-serif; padding-bottom: 0; }
-        body.as-has-ticker { --header-h: calc(var(--header-base-h) + var(--safe-top) + 32px); }
+        body.as-has-ticker { --header-h: calc(var(--header-base-h) + var(--safe-top) + 32px + var(--ybar, 0px)); }
         body.as-has-ticker header { border-bottom: none; }
         body.as-has-ticker .container { padding-bottom: 80px; }
         .as-tk-track b { color: #fff; font-weight: 900; margin-right: 4px; }
@@ -3977,7 +3977,7 @@
 .hdr-btn:hover .hdr-as { color: #fff; }
 .hdr-sep { display: none; }
 #as-ticker { height: 24px; font-size: 11px; line-height: 21px; border-bottom-width: 2px; }
-body.as-has-ticker { --header-h: calc(var(--header-base-h) + var(--safe-top) + 24px); }
+body.as-has-ticker { --header-h: calc(var(--header-base-h) + var(--safe-top) + 24px + var(--ybar, 0px)); }
 @media (max-width: 560px) {
     :root { --header-base-h: 46px; }
     .header-main { padding: 0 2px 0 8px; gap: 4px; }
@@ -4165,10 +4165,10 @@ body.dark-mode { --wk-gap-a: #1e3a8a; --wk-gap-b: #3b82f6; }
     /* la barra in alto sparisce: resta solo la striscia dei turni di adesso (28/11/2026).
        Il coordinatore la tiene, perché lì ha Esci da coordinatore e Modifica turni. */
     .app-actions > .hdr-btn, .app-actions > .hdr-btn.hdr-link.acct-link { display: none !important; }
-    body:not(.coord-session) { --header-base-h: 0px; --header-h: calc(var(--safe-top) + var(--top-gap)); }
+    body:not(.coord-session) { --header-base-h: 0px; --header-h: calc(var(--safe-top) + var(--top-gap) + var(--ybar, 0px)); }
     /* 04/12/2026 (Mat): su iPhone il bordo in alto sfuma ciò che c'è vicino: la riga dei nomi scende un pelo */
     :root { --top-gap: 10px; }
-    body.as-has-ticker:not(.coord-session) { --header-h: calc(var(--safe-top) + var(--top-gap) + 24px); }
+    body.as-has-ticker:not(.coord-session) { --header-h: calc(var(--safe-top) + var(--top-gap) + 24px + var(--ybar, 0px)); }
     body:not(.coord-session) .header-main { height: 0; padding: 0; overflow: visible; }
     body:not(.coord-session) .app-brand { display: none; }
     body:not(.coord-session) header { border-bottom: none; box-shadow: none; }
