@@ -1208,8 +1208,9 @@
             if(data.nameOverrides) { nameOverrides = data.nameOverrides; applyNameOverrides(); }
             if(data.operatorConfig !== undefined) {
                 const prevAdded = JSON.stringify(operatorConfig.added || []);
-                operatorConfig = normalizeOperatorConfig(data.operatorConfig);
-                if(excelParsedData.length) {
+                if(isViewingArchive()) { ccArchiveBackup.operatorConfig = normalizeOperatorConfig(data.operatorConfig); ccArchiveBackup.cfgNew = true; }   // si applica tornando all'anno aperto
+                else operatorConfig = normalizeOperatorConfig(data.operatorConfig);
+                if(excelParsedData.length && !isViewingArchive()) {
                     if(JSON.stringify(operatorConfig.added) !== prevAdded) rebuildDataFromExcel();
                     refreshAfterOperatorChange();
                 }
