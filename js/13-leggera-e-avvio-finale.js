@@ -20,7 +20,8 @@
     function liteOn() { return true; }
     function liteStyleOn() { return !!(prefs && (prefs.lite || liteDevice())); }
     function liteBlockOf(r) { return monthBlocks().findIndex(b => r >= b.start && r <= b.end); }
-    function liteTodayRow() { const t = new Date(); t.setHours(0, 0, 0, 0); const d = buildDaysIndex().find(x => x.date.getTime() === t.getTime()); return d ? d.rowIdx : null; }
+    function liteTodayRow() { const t = new Date(); t.setHours(0, 0, 0, 0); const d = buildDaysIndex().find(x => x.date.getTime() === t.getTime()); if(d) return d.rowIdx;
+        const r = !isViewingArchive() && t.getFullYear() > SHIFT_YEAR ? repRowOfDate(ymd(t)) : null; return r > 0 ? r : null; }   // 02/01/2027 (Mat): a capodanno, con l'anno vecchio ancora aperto, oggi è fra i mesi dell'anno dopo
     function liteCheckRange() {
         const n = monthBlocks().length, key = SHIFT_YEAR + ':' + n;
         if(liteFrom !== null && liteKey === key && liteTo < n) return;
