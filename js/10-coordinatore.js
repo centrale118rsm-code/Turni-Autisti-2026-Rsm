@@ -1043,8 +1043,11 @@
         setShiftYear(activeYear);
         hoursWeekAnchor = new Date(SHIFT_YEAR, new Date().getMonth(), new Date().getDate());
         const prevInfo = archivedYears.includes(activeYear - 1) ? loadYearInfo(activeYear - 1) : null;   // saldo e dicembre dell'anno chiuso
-        await listenYearMonths(activeYear, 5000);
+        const bootYear = activeYear;
+        await listenYearMonths(bootYear, 5000);
         if(prevInfo) await Promise.race([prevInfo, new Promise(r => setTimeout(r, 2500))]);
+        // 02/01/2027 (Mat): il telefono ricordava ancora l'anno vecchio e il server ha appena detto che è aperto quello nuovo: si riparte su quello
+        if(activeYear !== bootYear) { location.reload(); return; }
         excelParsedData = buildBlankYearData(activeYear, operatorConfig.baseNames || [], NEXT_YEAR_MONTHS);
         rebuildDataFromExcel(); initApp(); updateYearUi();
         appBooted = true;

@@ -1193,7 +1193,15 @@
             if(!SERVER_MODE && !doc.metadata.fromCache) gateApply(data.appGate || null);
             else if(!SERVER_MODE && data.appGate) gateApply(data.appGate);
             if(!doc.metadata.fromCache) snapSettingsOk = true;
-            if(data.activeYear !== undefined && data.activeYear) activeYear = +data.activeYear;
+            if(data.activeYear !== undefined && data.activeYear) {
+                const prevYear = activeYear; activeYear = +data.activeYear;
+                // un altro telefono ha aperto l'anno nuovo (capodanno): si riapre l'app sull'anno nuovo. 02/01/2027: con modifiche
+                // non salvate si resta sull'anno vecchio (così si salvano al posto giusto) e ci pensa il controllo ogni 10 minuti.
+                if(appBooted && bootMode === 'firebase' && prevYear !== activeYear) {
+                    if(!pendingChangesCount()) { location.reload(); return; }
+                    activeYear = prevYear; return;
+                }
+            }
             if(data.archivedYears !== undefined) archivedYears = (data.archivedYears || []).map(Number);
             updateYearUi();
             if(data.colors) { colorOverrides = data.colors; applyColorOverrides(); }
